@@ -78,6 +78,23 @@ TRANSCRIPT_POLICIES: dict[str, dict[str, Any]] = {
 # extraction falls back to show notes after 7, so past here nothing will ever fill the
 # gap: it becomes a warning that names the count, instead of a red run nobody can clear.
 TRANSCRIPT_FAIL_WINDOW_DAYS = 21
+# How long a publisher (a show with a ShowConfig.transcript_source: AI Daily's site,
+# NPR's transcript pages) may take to post an episode's transcript before the check calls
+# it late. Until 2026-11-30 this borrowed the feed's 2-day import window, which was sized
+# for Taddy (p90 = 1 day, measured 2026-09-01). The publishers, seen over the first week
+# after the cut-over: PCHH 1 day twice and one Thanksgiving episode still missing at 4;
+# AI Daily 2 days, and a Friday episode still missing on Monday. A Friday episode whose
+# transcript is posted Monday is a normal week, so 3, not 2.
+PUBLISHER_TRANSCRIPT_WAIT_DAYS = 3
+# A publisher-sourced episode past the wait is the PUBLISHER's gap, not a broken import,
+# when a later episode of the same show did get its transcript through the same reader:
+# the reader demonstrably works (NPR never posted 2026-11-26's "The Hunting Wives" while
+# 11-25's and 11-27's arrived a day late; that one episode kept the daily run red, issue
+# #91). Such a gap is a warning. A real break (markup or URL change, a block) stops every
+# new episode, so nothing newer arrives and the episodes past the wait still FAIL. This
+# many gaps in one show inside TRANSCRIPT_FAIL_WINDOW_DAYS fail too: a reader that misses
+# one kind of page would look like a run of "skips".
+PUBLISHER_GAP_FAIL_COUNT = 3
 # Shorter than this, an episode is not expected to have a transcript: AI Daily's
 # five-minute weekend recaps and its promo for another show have none on its site.
 MIN_TRANSCRIPT_EXPECTED_SECONDS = 600
@@ -443,8 +460,9 @@ def check_transcript_coverage(conn) -> CheckResult:
         """,
     )
     # Transcript-first shows get their missing episodes by date, so a transcript that is
-    # simply not out yet (publishers post within a day or two; Taddy's p90 was 1 day,
-    # measured 2026-09-01) isn't a failure. Before this, every daily run that saw
+    # simply not out yet (PUBLISHER_TRANSCRIPT_WAIT_DAYS) isn't a failure, and one the
+    # publisher skipped is told apart from an import that stopped working
+    # (PUBLISHER_GAP_FAIL_COUNT). Before the first of these, every daily run that saw
     # yesterday's AI Daily episode before its transcript reported "1 episode(s) missing
     # transcripts" and "lags by 1 days" as a FAIL (08-07, 08-24, ...).
     complete_slugs = [s for s, p in TRANSCRIPT_POLICIES.items() if p.get("mode") == "complete"]
@@ -483,7 +501,11 @@ def check_transcript_coverage(conn) -> CheckResult:
         lag_days = _date_lag_days(row["latest_episode"], row["latest_transcript"])
         policy = TRANSCRIPT_POLICIES.get(slug, {"mode": "latest", "max_latest_lag_days": 30})
         cfg = SHOWS.get(slug)
-        grace = getattr(cfg, "feed_grace_days", DEFAULT_FEED_GRACE_DAYS)
+        from_publisher = bool(getattr(cfg, "transcript_source", None))
+        grace = (
+            PUBLISHER_TRANSCRIPT_WAIT_DAYS if from_publisher
+            else getattr(cfg, "feed_grace_days", DEFAULT_FEED_GRACE_DAYS)
+        )
 
         if policy["mode"] == "none":
             details.append(f"{slug}: show-notes based — no transcripts expected (skipped)")
@@ -518,6 +540,27 @@ def check_transcript_coverage(conn) -> CheckResult:
             overdue = [d for d in missing_expected if d and given_up <= d < cutoff]
             stale = [d for d in missing_expected if d and d < given_up]
             pending = len(missing_expected) - len(overdue) - len(stale)
+            # The publisher's gaps: past the wait, but a later episode's transcript came
+            # through the same reader (PUBLISHER_GAP_FAIL_COUNT says why that's a warning).
+            latest_transcript = row["latest_transcript"]
+            skipped = sorted(
+                d for d in overdue
+                if from_publisher and latest_transcript and d < latest_transcript
+            )
+            overdue = [d for d in overdue if d not in skipped]
+            if skipped and len(skipped) < PUBLISHER_GAP_FAIL_COUNT:
+                warnings.append(
+                    f"{slug}: {len(skipped)} episode(s) past the {grace}-day wait have no transcript "
+                    f"though later episodes' arrived (oldest {skipped[0]}): the publisher hasn't "
+                    f"posted them; the import is working, and extraction uses the show notes after "
+                    f"a week"
+                )
+            elif skipped:
+                failures.append(
+                    f"{slug}: {len(skipped)} episodes in {TRANSCRIPT_FAIL_WINDOW_DAYS} days have no "
+                    f"transcript while later ones arrived (oldest {skipped[0]}): more than a "
+                    f"publisher's occasional skip, so check whether the reader misses a kind of page"
+                )
             if overdue:
                 failures.append(
                     f"{slug}: {len(overdue)} episode(s) missing transcripts past the "

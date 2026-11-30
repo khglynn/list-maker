@@ -37,6 +37,8 @@ from typing import Optional
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from feeds import USER_AGENT, FeedItem  # noqa: E402
 from scrapers.transcripts.base import (  # noqa: E402
+    MIN_WORDS,
+    Failed,
     NotYet,
     Result,
     Transcript,
@@ -81,6 +83,9 @@ class _TranscriptParser(HTMLParser):
         self.paragraphs: list[str] = []
         self._current: Optional[list[str]] = None
         self.done = False
+        # Every word inside the transcript element, in a <p> or not: what fetch compares
+        # against the paragraphs to tell "NPR hasn't posted it" from "we can't read it".
+        self.body_words = 0
 
     def _flush(self) -> None:
         if self._current is not None:
@@ -115,17 +120,24 @@ class _TranscriptParser(HTMLParser):
                 self.done = True
 
     def handle_data(self, data):
-        if self.depth and self._current is not None:
-            self._current.append(data)
+        if self.depth:
+            self.body_words += len(data.split())
+            if self._current is not None:
+                self._current.append(data)
+
+
+def _parsed(page_html: str) -> _TranscriptParser:
+    parser = _TranscriptParser()
+    parser.feed(page_html)
+    parser.close()
+    parser._flush()
+    return parser
 
 
 def parse_transcript_page(page_html: str) -> tuple[str, bool]:
     """(the transcript's plain text, normalised; whether NPR says AI generated it).
     The text is empty when the page has none."""
-    parser = _TranscriptParser()
-    parser.feed(page_html)
-    parser.close()
-    parser._flush()
+    parser = _parsed(page_html)
     kept: list[str] = []
     generated = False
     for raw in parser.paragraphs:
@@ -169,7 +181,18 @@ def fetch(item: FeedItem, session=None) -> Result:
         return NotYet(f"{url}: HTTP {resp.status_code}")
     body, generated = parse_transcript_page(resp.text)
     if not body:
-        return NotYet(f"{url}: the page has no transcript text yet")
+        # NPR's page for a story with no transcript has no "transcript storytext" element
+        # at all (2026-11-26's PCHH, still so four days on). One that HAS a transcript's
+        # worth of words there but no paragraph we kept means NPR changed its markup:
+        # Failed, so the import step goes red today instead of every episode quietly
+        # waiting until the coverage check notices.
+        unread = _parsed(resp.text).body_words
+        if unread >= MIN_WORDS:
+            return Failed(
+                f"{url}: the page has a transcript ({unread} words) but none of it parsed into "
+                f"paragraphs; NPR's markup may have changed"
+            )
+        return NotYet(f"{url}: NPR hasn't posted a transcript on this story's page yet")
     problem = sanity_check(body, item.duration_seconds)
     if problem:
         return NotYet(f"{url}: {problem}")

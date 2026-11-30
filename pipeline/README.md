@@ -85,7 +85,7 @@ Current health policy:
 | Shows | Configured slug/id mismatch | None |
 | Episodes | Missing show, title, URL, publish date | Optional episode fields may be null |
 | Duplicates | Same show/title/date more than once | None |
-| Transcripts | AI Daily/PCHH must be complete; SOP/TAL latest transcript must stay fresh | Historic SOP/TAL transcript coverage can be partial |
+| Transcripts | AI Daily, PCHH and Machine Gods must be complete: an episode 3+ days old without its transcript fails when no later episode's has arrived either (the reader stopped working), or when the show has 3 such gaps in 21 days; the curated sources must be complete; SOP/TAL latest transcript must stay fresh | Historic SOP/TAL transcript coverage can be partial; one or two episodes the publisher never posted, while later ones arrived, are a warning (extraction uses the show notes after 7 days) |
 | AI Daily | Transcript without mentions, mention without transcript, completed run with zero mentions, a completed run holding fewer mentions than its CSV declared, a batch load abandoned in `loading` | Entity alias split candidates are warning-level until curated; a batch load in flight is a pass |
 | Music songs | A music show (any show with a Spotify playlist) that has published 3+ episodes over 21+ days without acquiring a single song — the show still runs, still exits 0, and produces nothing | One songless episode is normal (TAL reruns archive episodes with no music credits); the archive is out of scope entirely (only episodes newer than the last song-bearing one count); 2 episodes / 14 days is a warning; a show on break never trips it (no new episodes, no streak) and an ended show is skipped |
 

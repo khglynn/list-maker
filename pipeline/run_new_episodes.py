@@ -64,10 +64,10 @@ MAX_STEP_RETRIES = 2
 DETERMINISTIC_EXIT_CODE = 2
 
 # How long a transcript-based show waits for its transcript before giving up and mining
-# the show notes anyway. Publishers post within a day or so (Taddy did too, p90 = 1 day),
-# so a week is many times the normal wait: past it, the transcript is not coming (a page
-# never posted, a feed mismatch) and holding out forever would silently drop the episode from the
-# dataset. Falling back is announced, and the recovery loop below re-extracts the
+# the show notes anyway. Publishers post within one to three days
+# (data_health.PUBLISHER_TRANSCRIPT_WAIT_DAYS), so a week is well past the normal wait:
+# past it, the transcript is not coming (a page never posted, a feed mismatch) and holding
+# out forever would silently drop the episode from the dataset. Falling back is announced, and the recovery loop below re-extracts the
 # episode for real if a transcript ever does land.
 TRANSCRIPT_GRACE_DAYS = 7
 
