@@ -63,7 +63,8 @@ from scrapers.transcripts.base import Failed, NotYet, Transcript, normalize_titl
 # doing it on purpose.
 NEW_EPISODE_WINDOW_DAYS = 30
 # A held episode still waiting for its transcript is asked about for this long. AI
-# Daily's page has appeared within a day so far, and NPR's within three; past two weeks
+# Daily's page and NPR's usually appear within one to three days, and NPR sometimes never
+# posts one (data_health.PUBLISHER_TRANSCRIPT_WAIT_DAYS has the numbers); past two weeks
 # the extraction has long since fallen back to show notes (TRANSCRIPT_GRACE_DAYS = 7).
 TRANSCRIPT_RETRY_DAYS = 14
 # Between transcript page requests, to be a polite reader of someone else's site.

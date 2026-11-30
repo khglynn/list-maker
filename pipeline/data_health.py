@@ -84,7 +84,8 @@ TRANSCRIPT_FAIL_WINDOW_DAYS = 21
 # for Taddy (p90 = 1 day, measured 2026-09-01). The publishers, seen over the first week
 # after the cut-over: PCHH 1 day twice and one Thanksgiving episode still missing at 4;
 # AI Daily 2 days, and a Friday episode still missing on Monday. A Friday episode whose
-# transcript is posted Monday is a normal week, so 3, not 2.
+# transcript is posted Monday is a normal week, so 3, not 2. One week of data, a holiday
+# week at that: review by 2026-12-31 against a month of the import step's "not yet" lines.
 PUBLISHER_TRANSCRIPT_WAIT_DAYS = 3
 # A publisher-sourced episode past the wait is the PUBLISHER's gap, not a broken import,
 # when a later episode of the same show did get its transcript through the same reader:

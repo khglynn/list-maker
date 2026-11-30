@@ -236,6 +236,11 @@ def test_npr_a_transcript_we_cannot_parse_is_a_failure_not_a_wait() -> None:
     result = npr.fetch(_item(link=link), session=_Session({url: _Resp(text=page)}))
     assert isinstance(result, Failed) and "markup may have changed" in result.reason
 
+    # One stray <p> of speech surviving the change must not turn it back into a wait.
+    page = page.replace("</div>", f"<p>HOST: {_words(80)}\n</div>")
+    result = npr.fetch(_item(link=link), session=_Session({url: _Resp(text=page)}))
+    assert isinstance(result, Failed) and "only 80 parsed" in result.reason
+
 
 # ── Shared guards and the registry ────────────────────────────────────────────
 
