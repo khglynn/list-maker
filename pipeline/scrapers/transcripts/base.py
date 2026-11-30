@@ -5,12 +5,13 @@ A reader takes one feed item and answers with exactly one of three things:
   Transcript  the episode's full text, normalised to plain paragraphs, with provenance.
   NotYet      nothing usable today; ask again on a later run (not published yet, the
               page is for a different episode, or the text failed a sanity check).
-  Failed      the reader cannot work for this item at all (no story id in the link),
-              so retrying will not help and the caller should say so.
+  Failed      the reader cannot work for this item (a feed item with no date for a
+              date-keyed source, a page whose transcript no longer parses), so waiting
+              will not help and the caller should say so: the import step goes red.
 
 The split matters to the orchestrator: NotYet is the normal state of a new episode
 for its first hours or days, and the pipeline already waits for it
-(run_new_episodes.TRANSCRIPT_GRACE_DAYS). Failed is a fact about the configuration.
+(run_new_episodes.TRANSCRIPT_GRACE_DAYS). Failed is a fact about the item or our reader.
 
 PUBLIC REPO: the text in a Transcript is the publisher's. It goes to Neon and nowhere
 else: never into a log line, a step summary, an artifact or a test fixture. Callers log

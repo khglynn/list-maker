@@ -770,9 +770,9 @@ def test_feed_check_still_skips_curated_sources(monkeypatch) -> None:
 
 
 def test_transcript_coverage_tolerates_a_transcript_that_is_not_out_yet(monkeypatch) -> None:
-    """Taddy publishes a transcript about a day after the episode. Yesterday's episode
-    without one is 'pending', not a failure — 08-07 and 08-24 reddened the check for
-    exactly that."""
+    """A publisher posts its transcript a day or few after the episode. Yesterday's
+    episode without one is 'pending', not a failure — 08-07 and 08-24 reddened the check
+    for exactly that."""
     import pipeline.data_health as dh
 
     today = date(2026, 9, 2)
@@ -791,14 +791,88 @@ def test_transcript_coverage_tolerates_a_transcript_that_is_not_out_yet(monkeypa
     monkeypatch.setattr(dh, "_today", lambda: today)
     result = dh.check_transcript_coverage(conn=None)
     assert result.status == "pass", result.details
-    assert any("awaiting transcripts inside the 2-day window" in d for d in result.details)
+    assert any("awaiting transcripts inside the 3-day window" in d for d in result.details)
 
-    # The same episode five days later is a real gap.
+    # A Friday episode whose transcript is posted Monday is a normal week, not a gap.
+    monkeypatch.setattr(dh, "_today", lambda: date(2026, 9, 4))
+    assert dh.check_transcript_coverage(conn=None).status == "pass"
+
+    # The same episode five days later, with nothing newer arrived, is a real gap.
     monkeypatch.setattr(dh, "_today", lambda: date(2026, 9, 7))
-    coverage_rows[0]["latest_transcript"] = date(2026, 8, 31)
     result = dh.check_transcript_coverage(conn=None)
     assert result.status == "fail"
-    assert any("missing transcripts past the 2-day window" in d for d in result.details)
+    assert any("missing transcripts past the 3-day window" in d for d in result.details)
+
+
+def _coverage(monkeypatch, slug, latest_transcript, missing, today):
+    """check_transcript_coverage over one show: `missing` are the publish dates of its
+    episodes without a transcript (all full length)."""
+    import pipeline.data_health as dh
+
+    coverage_rows = [{
+        "slug": slug, "episodes": 468, "transcripts": 468 - len(missing),
+        "missing_transcripts": len(missing),
+        "latest_episode": max([latest_transcript, *missing]), "latest_transcript": latest_transcript,
+    }]
+    missing_rows = [{"slug": slug, "publish_date": d, "duration_seconds": 1245} for d in missing]
+    monkeypatch.setattr(dh, "_rows", lambda conn, sql, params=None: missing_rows if "et.id IS NULL AND s.slug = ANY" in sql else coverage_rows)
+    monkeypatch.setattr(dh, "_today", lambda: today)
+    return dh.check_transcript_coverage(conn=None)
+
+
+def test_one_episode_the_publisher_skipped_is_a_warning_not_a_red_run(monkeypatch) -> None:
+    """Issue #91, 2026-11-29: NPR never posted 11-26's PCHH transcript, while 11-25's and
+    11-27's arrived through the same reader a day late. The import works; only NPR can
+    fill the gap, and extraction falls back to the show notes after a week. That was a
+    FAIL for 19 days that nothing on our side could clear."""
+    result = _coverage(monkeypatch, "pchh", date(2026, 11, 27), [date(2026, 11, 26)], date(2026, 11, 30))
+
+    assert result.status == "warn", result.details
+    assert result.failures == []
+    assert any("pchh: 1 episode(s) past the 3-day wait" in d and "publisher hasn't posted" in d
+               for d in result.details)
+
+
+def test_a_reader_that_stopped_working_still_fails(monkeypatch) -> None:
+    """A real break (NPR changes its markup) stops every new transcript, so nothing newer
+    than the missing episodes arrives and they fail past the wait, as before."""
+    missing = [date(2026, 11, 24), date(2026, 11, 25), date(2026, 11, 26)]
+    result = _coverage(monkeypatch, "pchh", date(2026, 11, 23), missing, date(2026, 11, 30))
+
+    assert result.status == "fail"
+    assert any("pchh: 3 episode(s) missing transcripts past the 3-day window (oldest 2026-11-24)" in f
+               for f in result.failures)
+
+
+def test_a_skip_and_a_newer_overdue_episode_fail_on_the_newer_one(monkeypatch) -> None:
+    """An old skip doesn't excuse a newer episode that is also late with nothing after it."""
+    missing = [date(2026, 11, 20), date(2026, 11, 26)]
+    result = _coverage(monkeypatch, "machine-gods", date(2026, 11, 21), missing, date(2026, 11, 30))
+
+    assert result.status == "fail"
+    assert any("machine-gods: 1 episode(s) missing transcripts past the 3-day window (oldest 2026-11-26)" in f
+               for f in result.failures)
+    assert any("past the 3-day wait have no transcript" in d for d in result.details)
+
+
+def test_three_skips_in_three_weeks_are_a_reader_problem(monkeypatch) -> None:
+    """A reader that misses one kind of page looks like a run of publisher skips; three
+    inside the 21-day window fail."""
+    missing = [date(2026, 11, 12), date(2026, 11, 19), date(2026, 11, 26)]
+    result = _coverage(monkeypatch, "pchh", date(2026, 11, 27), missing, date(2026, 11, 30))
+
+    assert result.status == "fail"
+    assert any("pchh: 3 episodes in 21 days have no transcript while later ones arrived" in f
+               for f in result.failures)
+
+
+def test_curated_sources_get_no_publisher_excuse(monkeypatch) -> None:
+    """save_item writes a curated post and its text together, so a missing one is a
+    broken ingest whatever came after it: still a failure."""
+    result = _coverage(monkeypatch, "openai-blog", date(2026, 11, 27), [date(2026, 11, 20)], date(2026, 11, 30))
+
+    assert result.status == "fail"
+    assert any("openai-blog: 1 episode(s) missing transcripts past the 2-day window" in f for f in result.failures)
 def test_extraction_integrity_ignores_declared_empty_episodes(monkeypatch) -> None:
     """An episode the extractor ran on and kept nothing for is an answer, not a gap —
     otherwise the first legitimately-empty episode pins this check red forever."""

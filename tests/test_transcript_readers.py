@@ -215,10 +215,31 @@ def test_a_rate_limit_is_said_so_the_caller_can_stop_asking() -> None:
 
 
 def test_npr_page_without_transcript_text_is_not_yet() -> None:
+    """NPR's page for a story it hasn't transcribed (2026-11-26's PCHH) has a plain
+    class="transcript" header and no "transcript storytext" element."""
     link = "https://www.npr.org/2026/11/20/nx-s1-1234567/slug"
     url = npr.TRANSCRIPT_URL.format(story_id="nx-s1-1234567")
-    result = npr.fetch(_item(link=link), session=_Session({url: _Resp(text="<html>No transcript</html>")}))
-    assert isinstance(result, NotYet)
+    page = (f'<html><body><div class="transcript"><h1>Headline</h1><p>{_words(400)}</div>'
+            "<div class=\"footer\"><p>Footer</div></body></html>")
+    result = npr.fetch(_item(link=link), session=_Session({url: _Resp(text=page)}))
+    assert isinstance(result, NotYet) and "hasn't posted a transcript" in result.reason
+
+
+def test_npr_a_transcript_we_cannot_parse_is_a_failure_not_a_wait() -> None:
+    """A transcript's worth of words in the element but no paragraph kept means NPR
+    changed its markup (here: turns in <div>s, not <p>s). Waiting will not fix that, so
+    the import step must go red the same day."""
+    link = "https://www.npr.org/2026/11/20/nx-s1-1234567/slug"
+    url = npr.TRANSCRIPT_URL.format(story_id="nx-s1-1234567")
+    turns = "".join(f"<span>HOST: {_words(100)}</span>" for _ in range(5))
+    page = f'<html><body><div class="transcript storytext">{turns}</div></body></html>'
+    result = npr.fetch(_item(link=link), session=_Session({url: _Resp(text=page)}))
+    assert isinstance(result, Failed) and "markup may have changed" in result.reason
+
+    # One stray <p> of speech surviving the change must not turn it back into a wait.
+    page = page.replace("</div>", f"<p>HOST: {_words(80)}\n</div>")
+    result = npr.fetch(_item(link=link), session=_Session({url: _Resp(text=page)}))
+    assert isinstance(result, Failed) and "only 80 parsed" in result.reason
 
 
 # ── Shared guards and the registry ────────────────────────────────────────────
