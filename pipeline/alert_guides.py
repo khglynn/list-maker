@@ -41,8 +41,10 @@ CHECK_GUIDES: dict[str, Guide] = {
     ),
     "transcript_coverage_by_show": Guide(
         "Episodes are missing their transcripts",
-        "the publisher hasn't posted the transcript yet (AI Daily's page and NPR's usually appear within "
-        "a day or two) or the import couldn't read it.",
+        "the import can't read the publisher's transcripts any more, so no newer episode's has arrived "
+        "either (AI Daily's page and NPR's usually appear within one to three days, and one episode a "
+        "publisher skips while later ones arrive is only a warning), or a reader keeps missing one kind "
+        "of page.",
         "the import step's log, which says for each episode why its transcript was 'not yet'; then the "
         "publisher's page (aidailybrief.ai/e/<date>/transcript.md, or npr.org/transcripts/<story id>).",
     ),

@@ -4,6 +4,9 @@
 
 **Clock:** Taddy Pro ($75/mo) was due to bill **2026-12-07**. **Downgraded to the free plan 2026-11-24** (below), so that bill should not come; nothing is seen yet past Taddy's confirmation page.
 
+## Publisher lag, first week: 2026-11-30 (Gabby; seen in the runs, fix in a PR)
+The first red day on the new path (11-29, issue #91) was NPR, not the import: it never posted the transcript for PCHH's 11-26 "The Hunting Wives" (its page has no transcript element at all, still so on 11-30), while 11-25's and 11-27's arrived a day late through the same reader. AI Daily's site posted nothing after 11-25 over Thanksgiving. Lags seen 11-24 to 11-30: PCHH 1, 1 and never; AI Daily 2, and 3+ for the Friday episode. The coverage check had kept Taddy's 2-day window, so one skipped page turned the run red for up to 19 days. Now: a 3-day wait for publisher transcripts, a skip while later episodes arrive is a warning (three in 21 days fail), and NPR's reader fails the import step if a page has a transcript it can't parse.
+
 ## Taddy downgraded: 2026-11-24, about 21:59 UTC (3:59pm CT) (seen)
 Kevin clicked "Downgrade to the free plan" himself, after the cut-over session (before it closed) said early was fine (rolling back to Taddy was already the last resort). Taddy's page answered "Downgrade Successful. You are now on the Free Plan." (his screenshot in chat), so it took effect at once. The 12-07 bill should not come. Left on the Taddy side: deleting the two GitHub secrets on Fri 11-27, after two green runs (Gabby). From the downgrade on, a red run is fixed forward: going back to Taddy would mean paying for it again.
 
