@@ -1,6 +1,11 @@
 # NOW — list-maker
 
-**Last updated:** 2026-11-24 · **Mode:** live (routine cron-driven operation since 2026-06-07; hardening on top)
+**Last updated:** 2026-12-09 · **Mode:** live (routine cron-driven operation since 2026-06-07; hardening on top)
+
+## 2026-12-09: pages read straight from the sites; Firecrawl only as the other reader
+- **What broke:** Kevin's Firecrawl account (8,000 credits a month, shared with his other tools) ran out on Dec 5-6 and refills Dec 19. Every Firecrawl call answered 402, so TAL's songs (issue #94), SOP's songs, the Monday intake and its eval all failed. The intake also marked every new post that week a dead link, for good.
+- **Found on the way:** Anthropic's index pages were redesigned by Oct 17, and the intake had found 0 Anthropic posts every week since, reported as "0 since 2026-10-17".
+- **The fix (Gabby's worker, PR on `gabby/fix-pipe-list-maker-2`):** `pipeline/web_page.py` reads a page straight from the site and falls back to Firecrawl (TAL, SOP, Anthropic's indexes), or the other way round for blog posts. A new HTML parser for Anthropic's indexes raises when it finds no posts. The intake retries a post neither reader got for 21 days instead of calling it dead, and re-reads the rows Firecrawl's refusal marked dead. The next step: see the run after merge (TAL by hand, then Monday's intake and eval).
 
 ## 2026-11-23: moving off Taddy before its 12-07 charge
 - **The arc:** new episodes from each show's own RSS feed, transcripts from the publishers' own pages (AI Daily's markdown, NPR's transcript pages), Taddy cancelled. Hard Fork stops being collected; Machine Gods (NPR) replaces it. Plan `claude-plans/2026-11-23-off-taddy-plan.md`; **live status and next step: `claude-plans/2026-11-23-off-taddy-STATUS.md`.**

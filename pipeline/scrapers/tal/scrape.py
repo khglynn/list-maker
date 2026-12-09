@@ -6,7 +6,7 @@ Chains the existing TAL scripts: fetch → parse → fill_songs.
 Designed to be called by the orchestrator (run_pipeline.py).
 
 For the full individual scripts, see:
-  - fetch.py: Fetches raw markdown via Firecrawl
+  - fetch.py: Reads each episode page (the site itself; Firecrawl only as fallback)
   - parse.py: Parses episode JSON files
   - fill_songs.py: Inserts missing songs to database
 
@@ -68,7 +68,7 @@ def scrape_new_episodes(
     Returns summary dict: {fetched, parsed, songs_inserted, unresolved, failures, errors}
 
     `failures` is the run-reddening one — see run_pipeline.STEP_FAILURE_KEY. It counts
-    RETRYABLE work that did not complete (a page Firecrawl could not return), and it is
+    RETRYABLE work that did not complete (a page neither reader could return), and it is
     deliberately NOT the same as `unresolved`: a row with no page url anywhere can never
     succeed, so counting it would redden every Monday forever and train the reader to
     ignore the alert. `errors` stays the human-readable log and holds both.
@@ -112,7 +112,7 @@ def scrape_new_episodes(
     if dry_run:
         print(f"\n--- DRY RUN ---")
         if to_fetch:
-            print(f"Would fetch {len(to_fetch)} episodes via Firecrawl")
+            print(f"Would fetch {len(to_fetch)} episode pages")
             for ep in to_fetch[:5]:
                 print(f"  {ep['id']}: {ep['page_url']}")
             if len(to_fetch) > 5:
@@ -124,7 +124,7 @@ def scrape_new_episodes(
         return summary
 
     if not yes and to_fetch:
-        print(f"\nAbout to fetch {len(to_fetch)} episodes via Firecrawl.")
+        print(f"\nAbout to fetch {len(to_fetch)} episode pages.")
         print("Press Enter to continue or Ctrl+C to abort...")
         try:
             input()
@@ -132,11 +132,11 @@ def scrape_new_episodes(
             print("\nAborted.")
             return summary
 
-    # Step 2: Fetch those pages via Firecrawl
+    # Step 2: Fetch those pages
     if to_fetch:
         print(f"\nFetching {len(to_fetch)} episodes...")
         # What came back, not what was attempted. Reporting len(to_fetch) here meant a run
-        # where every Firecrawl call failed still printed "Episodes scraped: 24" beside
+        # where every page fetch failed still printed "Episodes scraped: 24" beside
         # "Songs found: 0" — the reported-success-for-nothing shape this PR exists to kill.
         result = asyncio.run(fetch_main(episodes=to_fetch, dry_run=False)) or {}
         summary["fetched"] = result.get("success", 0)
@@ -146,7 +146,7 @@ def scrape_new_episodes(
             # count is what run_pipeline turns into a non-zero exit, so the run is both
             # useful and honestly red.
             summary["failures"] = result["errors"]
-            summary["errors"].append(f"Firecrawl failed on {result['errors']} episode(s)")
+            summary["errors"].append(f"page fetch failed on {result['errors']} episode(s)")
 
     # Step 3: Parse all JSON files and find missing songs
     fetched_dir = OUTPUT_DIR

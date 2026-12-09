@@ -42,7 +42,7 @@ Kevin prefers a "help me mode" by default:
 ## Tech Stack
 
 - **Database:** Neon (Postgres) - source of truth
-- **APIs:** Spotify (via MCP), Notion, Firecrawl (web scraping)
+- **APIs:** Spotify (via MCP), Notion, Firecrawl (first reader for blog posts, fallback for TAL, SOP and Anthropic's indexes, which are read straight from the site; either way the other reader takes over when one can't: `pipeline/web_page.py`)
 - **Transcripts:** Taddy API (multi-show transcript import)
 - **Extraction:** gpt-4.1-mini (AI Daily entity extraction from transcripts), through OpenRouter when the step has `OPENROUTER_API_KEY`, else OpenAI direct (OpenAI closed that account 2026-11-14, appeal pending)
 

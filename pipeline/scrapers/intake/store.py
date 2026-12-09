@@ -63,6 +63,9 @@ STATUS_FAILED = "failed"
 # for a different reason: it is re-opened by its own narrow branch in needs_judging,
 # only when the crash happened BEFORE a verdict existed.
 REJUDGEABLE_STATUSES = (STATUS_JUDGED, STATUS_SKIPPED)
+# A "dead" verdict whose recorded reason is Firecrawl's own API refusing us, not the
+# page (see needs_judging's fourth branch).
+READER_REFUSED_LIKE = "%api.firecrawl.dev%"
 
 MISSING_TABLE_HINT = (
     f"{TABLE} does not exist in this database.\n"
@@ -213,6 +216,13 @@ def needs_judging(conn, prompt_version: Optional[str], limit: Optional[int] = No
     the row left the work list for good, and the only recovery was Kevin ticking "Pull
     anyway", which force-ingests it without ever getting the verdict that is the whole
     point of the intake.
+
+    A fourth, for a past mistake: until 2026-12-09 any error reading a post made it a
+    "dead link", including Firecrawl refusing the request (out of credits on
+    2026-12-07, when every new post was marked dead). Those rows name Firecrawl's own
+    API in failed_reason, so they are read again; the reader now returns a real 404 as
+    dead and anything else as `mark_unreadable`. Review by 2027-03-31: once those
+    rows have drained (none left with that reason), drop this branch.
     """
     sql = f"""
         SELECT {SELECT_COLUMNS} FROM {TABLE}
@@ -220,10 +230,11 @@ def needs_judging(conn, prompt_version: Optional[str], limit: Optional[int] = No
            OR (status = ANY(%s) AND precheck IS NULL
                AND prompt_version IS DISTINCT FROM %s)
            OR (status = %s AND verdict IS NULL AND precheck IS NULL)
+           OR (precheck = 'dead' AND failed_reason LIKE %s)
         ORDER BY published_on DESC NULLS LAST, discovered_at DESC
     """
     params: list = [STATUS_DISCOVERED, list(REJUDGEABLE_STATUSES), prompt_version,
-                    STATUS_FAILED]
+                    STATUS_FAILED, READER_REFUSED_LIKE]
     if limit is not None:
         sql += " LIMIT %s"
         params.append(limit)
@@ -413,6 +424,21 @@ def mark_failed(conn, candidate_id: int, reason: str, *, override_by: Optional[s
                     override_by = COALESCE(%s, override_by), updated_at = now()
                 WHERE id = %s""",
             (STATUS_FAILED, str(reason)[:500], override_by, candidate_id),
+        )
+    conn.commit()
+
+
+def mark_unreadable(conn, candidate_id: int, reason: str) -> None:
+    """Neither reader could get the page this run: failed, with no verdict and no
+    precheck, so needs_judging's crash branch reads it again next run. Clearing
+    precheck matters for a row re-read from an old "dead" (needs_judging's fourth
+    branch): left set, the crash branch would never pick it up again."""
+    with conn.cursor() as cur:
+        cur.execute(
+            f"""UPDATE {TABLE}
+                SET status = %s, precheck = NULL, failed_reason = %s, updated_at = now()
+                WHERE id = %s""",
+            (STATUS_FAILED, str(reason)[:500], candidate_id),
         )
     conn.commit()
 

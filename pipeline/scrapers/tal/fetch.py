@@ -26,7 +26,8 @@ Output:
     - db_id: Database row ID (NOT the TAL episode number)
     - url: The episode page URL that was actually fetched
     - markdown: Full page content
-    - metadata: All metadata from Firecrawl
+    - metadata: The page's meta tags (web_page.read_page)
+    - gone: True when the page answered 404/410
     - fetched_at: Timestamp
 """
 
@@ -39,7 +40,6 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import Any, Iterable, Optional
 
-import httpx
 
 # pipeline/ on the path so `show_config` imports whether this runs as a script from its
 # own directory or as pipeline.scrapers.tal.fetch — the same bootstrap the Taddy importer
@@ -55,13 +55,14 @@ from show_config import (  # noqa: E402
     is_tal_episode_page_url,
     tal_episode_page_url,
 )
+from web_page import PageGone, read_page  # noqa: E402
 
 # =============================================================================
 # Configuration
 # =============================================================================
 
-MAX_CONCURRENT = 5  # Firecrawl hobby tier limit
-FIRECRAWL_TIMEOUT = 30  # seconds per request
+MAX_CONCURRENT = 5  # gentle on thisamericanlife.org (and Firecrawl's plan limit, when it is the fallback)
+FETCH_TIMEOUT = 30  # seconds per page
 OUTPUT_DIR = Path(__file__).parent / "fetched" / "tal"
 
 TAL_SHOW_ID = 2
@@ -277,7 +278,7 @@ def fetch_feed_page_links(feed_url: Optional[str] = None) -> dict[str, str]:
 
 
 def resolve_page_url(row: dict, feed_links: Optional[dict[str, str]] = None) -> Optional[str]:
-    """The thisamericanlife.org page to Firecrawl for this row, or None if unknowable.
+    """The thisamericanlife.org page to read for this row, or None if unknowable.
 
     Three sources, most trustworthy first:
 
@@ -333,61 +334,29 @@ def resolve_page_urls(
 
 
 # =============================================================================
-# Firecrawl
+# Reading the page
 # =============================================================================
 
 async def fetch_episode(
-    client: httpx.AsyncClient,
     episode_id: int,
     url: str,
     semaphore: asyncio.Semaphore,
+    firecrawl_key: Optional[str],
 ) -> dict:
-    """Fetch a single episode via Firecrawl API."""
+    """Read one episode page: straight from thisamericanlife.org, Firecrawl only if the
+    site won't answer (web_page.read_page). A 404 is saved as `gone`, which parse reads
+    as is_404; a page neither reader could get is an error, retried next run."""
+    envelope = {"db_id": episode_id, "url": url, "fetched_at": datetime.now().isoformat()}
     async with semaphore:
         try:
-            response = await client.post(
-                "https://api.firecrawl.dev/v1/scrape",
-                json={
-                    "url": url,
-                    "formats": ["markdown"],
-                },
-                timeout=FIRECRAWL_TIMEOUT,
-            )
-            response.raise_for_status()
-            data = response.json()
-
-            return {
-                "db_id": episode_id,  # Database row ID, NOT the TAL episode number
-                "url": url,
-                "success": True,
-                "markdown": data.get("data", {}).get("markdown", ""),
-                "metadata": data.get("data", {}).get("metadata", {}),
-                "fetched_at": datetime.now().isoformat(),
-            }
-        except httpx.TimeoutException:
-            return {
-                "db_id": episode_id,
-                "url": url,
-                "success": False,
-                "error": "Timeout",
-                "fetched_at": datetime.now().isoformat(),
-            }
-        except httpx.HTTPStatusError as e:
-            return {
-                "db_id": episode_id,
-                "url": url,
-                "success": False,
-                "error": f"HTTP {e.response.status_code}",
-                "fetched_at": datetime.now().isoformat(),
-            }
-        except Exception as e:
-            return {
-                "db_id": episode_id,
-                "url": url,
-                "success": False,
-                "error": str(e),
-                "fetched_at": datetime.now().isoformat(),
-            }
+            page = await asyncio.to_thread(read_page, url, firecrawl_key, prefer="direct",
+                                           timeout=FETCH_TIMEOUT)
+        except PageGone:
+            return {**envelope, "success": True, "gone": True, "markdown": "", "metadata": {}}
+        except Exception as exc:  # noqa: BLE001 — one page down is one error, not the run
+            return {**envelope, "success": False, "error": str(exc)[:300]}
+    return {**envelope, "success": True, "markdown": page.markdown,
+            "metadata": page.metadata, "via": page.via}
 
 
 def save_result(result: dict):
@@ -462,42 +431,36 @@ async def main(
             print(f"  ... and {len(episodes) - 10} more")
         return {"success": 0, "errors": 0}
 
-    # Fetch with concurrency limit
-    api_key = os.getenv("FIRECRAWL_API_KEY")
-    if not api_key:
-        print("Error: FIRECRAWL_API_KEY not set", file=sys.stderr)
-        sys.exit(1)
-
+    # Fetch with concurrency limit. The Firecrawl key is optional: it is only the
+    # fallback for a page the site itself won't serve.
+    firecrawl_key = os.getenv("FIRECRAWL_API_KEY")
     semaphore = asyncio.Semaphore(MAX_CONCURRENT)
     success_count = 0
     error_count = 0
 
-    async with httpx.AsyncClient(
-        headers={"Authorization": f"Bearer {api_key}"},
-    ) as client:
-        # Process in batches for progress reporting
-        batch_size = 20
-        for i in range(0, len(episodes), batch_size):
-            batch = episodes[i:i + batch_size]
+    # Process in batches for progress reporting
+    batch_size = 20
+    for i in range(0, len(episodes), batch_size):
+        batch = episodes[i:i + batch_size]
 
-            tasks = [
-                # page_url, never ep["url"] — that one is the Taddy identity for every
-                # episode discovery has found since 2026-08.
-                fetch_episode(client, ep["id"], ep["page_url"], semaphore)
-                for ep in batch
-            ]
+        tasks = [
+            # page_url, never ep["url"] — that one is the Taddy identity for every
+            # episode discovery has found since 2026-08.
+            fetch_episode(ep["id"], ep["page_url"], semaphore, firecrawl_key)
+            for ep in batch
+        ]
 
-            results = await asyncio.gather(*tasks)
+        results = await asyncio.gather(*tasks)
 
-            for result in results:
-                save_result(result)
-                if result["success"]:
-                    success_count += 1
-                else:
-                    error_count += 1
-                    print(f"  Error: {result['db_id']} - {result.get('error', 'Unknown')}")
+        for result in results:
+            save_result(result)
+            if result["success"]:
+                success_count += 1
+            else:
+                error_count += 1
+                print(f"  Error: {result['db_id']} - {result.get('error', 'Unknown')}")
 
-            print(f"Progress: {i + len(batch)}/{len(episodes)} ({success_count} ok, {error_count} errors)")
+        print(f"Progress: {i + len(batch)}/{len(episodes)} ({success_count} ok, {error_count} errors)")
 
     print(f"\nDone! Fetched {success_count} episodes, {error_count} errors")
     print(f"JSON files saved to: {OUTPUT_DIR}")
@@ -512,7 +475,7 @@ if __name__ == "__main__":
 
     load_environment()
 
-    parser = argparse.ArgumentParser(description="Fetch TAL episodes via Firecrawl")
+    parser = argparse.ArgumentParser(description="Fetch TAL episode pages")
     parser.add_argument("--limit", type=int, help="Max episodes to fetch")
     parser.add_argument("--dry-run", action="store_true", help="Show what would be fetched")
     parser.add_argument(

@@ -59,7 +59,7 @@ Cascading source strategy (cheapest first): website show-notes → free transcri
 - `pipeline/sync_transcripts_notion.py` — Neon → Notion full-text mirrors, parametrized by `--target`: `transcripts` (tech shows) | `blog-posts` (curated; + URL/Links Out properties). Idempotent/resumable (NULL-marker gated, adopt-don't-duplicate on resume), chunked + rate-limited; runs daily in `entities.yml`.
 - `pipeline/save_item.py` — "save this article": resolve show by domain → scrape/store → extract that episode → sync entities + blog mirror. Also the ingest primitive the intake's override path calls.
 - `pipeline/run_intake.py` — the curated intake: discover → pre-check → scrape → judge → Notion log → one Slack line. Weekly via `blogs.yml`; `--sources podcast-cited` is daily-able. Its parts live in `pipeline/scrapers/intake/` (`sources`, `mentions`, `links`, `judge`, `store`, `notion_log`).
-- `pipeline/scrapers/blog/import_blog.py` — blog storage primitive: Firecrawl scrape, `canonicalize_url` (the episodes.url dedup key), thin-scrape guard, metadata/URL-path date parsing.
+- `pipeline/scrapers/blog/import_blog.py` — blog storage primitive: `scrape_post` (Firecrawl first, the site itself as fallback, via `pipeline/web_page.py`), `canonicalize_url` (the episodes.url dedup key), thin-scrape guard, metadata/URL-path date parsing.
 - `pipeline/scrapers/research/import_research.py` — local-only Agentic Research ingester (obsidian:// keys, infra-file filter).
 - `pipeline/search_transcripts.py` — Postgres FTS over transcripts (websearch_to_tsquery + ts_headline snippets).
 - `pipeline/data_health.py` — read-only health checks (transcript coverage, episode freshness/staleness, mention integrity, song acquisition for the music shows…); Slacks on a failed check.
