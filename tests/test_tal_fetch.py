@@ -380,7 +380,7 @@ def test_scrape_never_sends_firecrawl_at_a_taddy_url(monkeypatch) -> None:
     # And the url that actually reaches the HTTP call is the page url, not the row's.
     asked: list[str] = []
 
-    async def _fake_fetch(client, episode_id, url, semaphore):
+    async def _fake_fetch(episode_id, url, semaphore, firecrawl_key):
         asked.append(url)
         return {"db_id": episode_id, "url": url, "success": True, "markdown": "", "metadata": {}}
 
@@ -556,4 +556,4 @@ def test_a_run_where_every_fetch_failed_does_not_report_them_as_scraped(monkeypa
     monkeypatch.setattr(scrape, "fetch_main", _all_failed)
     failed = scrape.scrape_new_episodes(dry_run=False, yes=True)
     assert failed["fetched"] == 0, "zero successes must report as zero scraped"
-    assert any("Firecrawl failed on 3" in e for e in failed["errors"])
+    assert any("page fetch failed on 3" in e for e in failed["errors"])

@@ -10,13 +10,14 @@ must not exit 0.
 
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 
 import pytest
 
 from pipeline import run_intake as R
 from pipeline.scrapers.intake import store
 from pipeline.scrapers.intake.sources import Candidate
+from pipeline.web_page import PageGone, PageUnreadable
 
 
 @pytest.fixture(autouse=True)
@@ -204,7 +205,8 @@ class _Recorder:
 
 
 def _patch_store(monkeypatch, rec: _Recorder, **overrides):
-    for name in ("record_precheck", "record_scrape", "mark_saved", "mark_failed"):
+    for name in ("record_precheck", "record_scrape", "mark_saved", "mark_failed",
+                 "mark_unreadable"):
         monkeypatch.setattr(store, name, rec(name))
     monkeypatch.setattr(store, "record_decision",
                         overrides.get("record_decision",
@@ -305,6 +307,55 @@ def test_a_dead_link_is_skipped_with_the_error_kept(monkeypatch) -> None:
     assert status == "skipped"
     assert rec.names() == ["record_precheck"]  # nothing measured, so nothing recorded
     assert rec.calls[0][2]["detail"] == "404 Not Found"
+
+
+def test_only_a_page_that_is_gone_becomes_a_dead_link(monkeypatch) -> None:
+    def gone(url, key):
+        raise PageGone("HTTP 404 from https://x/a")
+
+    monkeypatch.setattr(R, "scrape_post", gone)
+    assert R.scrape_measurements("https://x/a", None) == ({}, "HTTP 404 from https://x/a")
+
+    def refused(url, key):
+        raise PageUnreadable("https://x/a: firecrawl: HTTP 402; direct: HTTP 403")
+
+    monkeypatch.setattr(R, "scrape_post", refused)
+    with pytest.raises(PageUnreadable):
+        R.scrape_measurements("https://x/a", "k")
+
+
+def _unreadable_scrape(url, key):
+    raise PageUnreadable("https://x/a: firecrawl: HTTP 402; direct: HTTP 403")
+
+
+def test_a_post_neither_reader_could_get_is_read_again_next_run(monkeypatch) -> None:
+    """2026-12-07: Firecrawl answered 402 to every post and each one was marked a dead
+    link for good. A refused read is now a row to try again, not a verdict."""
+    rec = _Recorder()
+    _patch_store(monkeypatch, rec)
+    monkeypatch.setattr(R, "scrape_measurements", _unreadable_scrape)
+    status = R.process_candidate(
+        object(), {"id": 1, "url": "https://x/a", "source": "openai-rss",
+                   "discovered_at": datetime.now(timezone.utc) - timedelta(days=2)},
+        already_ingested=False, firecrawl_key="k", openrouter_key="o",
+        rubric_path=R.judge.RUBRIC_PATH)
+    assert status == R.UNREADABLE
+    assert rec.names() == ["mark_unreadable"]
+
+
+def test_a_post_unreadable_for_three_weeks_is_finally_a_dead_link(monkeypatch) -> None:
+    rec = _Recorder()
+    _patch_store(monkeypatch, rec)
+    monkeypatch.setattr(R, "scrape_measurements", _unreadable_scrape)
+    status = R.process_candidate(
+        object(), {"id": 1, "url": "https://x/a", "source": "openai-rss",
+                   "discovered_at": datetime.now(timezone.utc) - timedelta(days=30)},
+        already_ingested=False, firecrawl_key="k", openrouter_key="o",
+        rubric_path=R.judge.RUBRIC_PATH)
+    assert status == "skipped"
+    assert rec.names() == ["record_precheck"]
+    assert rec.calls[0][1][1].skip_reason == "dead"
+    assert rec.calls[0][2]["detail"].startswith("unreadable for 30 days")
 
 
 def test_a_real_post_is_judged_with_what_the_scrape_measured(monkeypatch) -> None:
@@ -408,8 +459,10 @@ def test_require_secrets_names_every_missing_key_at_once(monkeypatch) -> None:
     with pytest.raises(SystemExit) as exc:
         R.require_secrets(R.parse_args([]))
     message = str(exc.value)
-    # all three at once: finding them one failed run at a time is three wasted weeks
-    assert all(k in message for k in ("NOTION_TOKEN", "FIRECRAWL_API_KEY", "OPENROUTER_API_KEY"))
+    # all at once: finding them one failed run at a time is wasted weeks
+    assert all(k in message for k in ("NOTION_TOKEN", "OPENROUTER_API_KEY"))
+    # Firecrawl is optional since 2026-12-09: pages are read from the site without it
+    assert "FIRECRAWL_API_KEY" not in message
 
 
 def test_ensure_log_schema_needs_only_the_notion_token(monkeypatch) -> None:
@@ -527,6 +580,46 @@ def test_run_mirrors_rows_the_log_is_behind_on_before_judging(monkeypatch) -> No
     assert R.run(R.parse_args([]), object(), "tok", "fc", "or") == 0
     # 9 is caught up; 7 is in this run's work list and is mirrored there, once
     assert mirrored == [9, 7]
+
+
+def _run_with_outcomes(monkeypatch, outcomes: list[str]) -> int:
+    monkeypatch.setattr(store, "table_exists", lambda conn: True)
+    monkeypatch.setattr(R.judge, "load_rubric", lambda: ("rubric", "v0abc"))
+    monkeypatch.setattr(R, "discover", lambda *a, **k: ([], []))
+    monkeypatch.setattr(store, "upsert_candidates", lambda conn, c: (0, 0))
+    work = [{"id": i, "url": f"https://x/{i}"} for i in range(len(outcomes))]
+    monkeypatch.setattr(store, "needs_judging", lambda conn, v: work)
+    monkeypatch.setattr(store, "already_ingested_urls", lambda conn, urls: set())
+    monkeypatch.setattr(R.notion_log, "existing_page_ids", lambda token, db: {})
+    monkeypatch.setattr(store, "needs_mirroring", lambda conn, limit=None: [])
+    results = iter(outcomes)
+    monkeypatch.setattr(R, "process_candidate", lambda *a, **k: next(results))
+    monkeypatch.setattr(R, "process_overrides", lambda *a, **k: (0, 0, []))
+    monkeypatch.setattr(store, "weekly_counts", lambda conn, since: _counts())
+    monkeypatch.setattr(store, "titles", lambda conn, since, status, **k: [])
+    monkeypatch.setattr(R, "_mirror", lambda *a, **k: True)
+    monkeypatch.setattr(R, "post_slack", lambda text: True)
+    return R.run(R.parse_args([]), object(), "tok", "fc", "or")
+
+
+def test_a_source_that_failed_discovery_fails_the_run(monkeypatch) -> None:
+    """2026-12-07: both Anthropic indexes FAILED on Firecrawl's 402 and the run still
+    passed (and closed its issue as recovered); a note in the log was the only word."""
+    outcome = _run_with_outcomes(monkeypatch, [])
+    assert outcome == 0
+    monkeypatch.setattr(R, "discover", lambda *a, **k: (
+        [], ["openai-rss: 3 since 2026-12-01", "anthropic-news: FAILED (HTTP 403)"]))
+    monkeypatch.setattr(store, "needs_judging", lambda conn, v: [])
+    assert R.run(R.parse_args([]), object(), "tok", "fc", "or") == 1
+
+
+def test_a_week_the_readers_were_down_fails_the_run(monkeypatch) -> None:
+    """Dec 7, 2026 again: most posts unreadable is the readers down, said out loud."""
+    assert _run_with_outcomes(monkeypatch, [R.UNREADABLE] * 4 + ["skipped"]) > 0
+
+
+def test_one_site_refusing_a_read_does_not_fail_the_run(monkeypatch) -> None:
+    assert _run_with_outcomes(monkeypatch, [R.UNREADABLE] + ["skipped"] * 6) == 0
 
 
 def test_a_failed_mirror_fails_the_run(monkeypatch) -> None:

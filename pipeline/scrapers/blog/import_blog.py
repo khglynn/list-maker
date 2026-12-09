@@ -22,14 +22,11 @@ from pathlib import Path
 from typing import Optional
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
-import httpx
-
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
 from pipeline.common import get_db_connection, get_logger, load_environment  # noqa: E402
 from pipeline.show_config import get_show  # noqa: E402
-
-FIRECRAWL_API_URL = "https://api.firecrawl.dev/v1"
+from pipeline.web_page import read_page  # noqa: E402
 
 # Tracking params stripped during canonicalization. Only KNOWN-tracking keys are
 # removed — a whitelist-strip-all would break legitimately query-addressed pages.
@@ -74,17 +71,13 @@ def is_probable_post_url(url: str) -> bool:
     return False
 
 
-def scrape_post(url: str, api_key: str) -> dict:
-    """Scrape a post via Firecrawl. Returns {markdown, metadata}."""
-    response = httpx.post(
-        f"{FIRECRAWL_API_URL}/scrape",
-        json={"url": url, "formats": ["markdown"], "onlyMainContent": True},
-        headers={"Authorization": f"Bearer {api_key}"},
-        timeout=60,
-    )
-    response.raise_for_status()
-    data = response.json().get("data", {})
-    return {"markdown": data.get("markdown", ""), "metadata": data.get("metadata", {})}
+def scrape_post(url: str, api_key: Optional[str]) -> dict:
+    """Read a post: Firecrawl first (it renders JavaScript-built pages and drops site
+    chrome), the site itself when Firecrawl can't (out of credits, down, no key).
+    Returns {markdown, metadata, via}. Raises web_page.PageGone for a 404/410 and
+    web_page.PageUnreadable when neither reader got the page."""
+    page = read_page(url, api_key, prefer="firecrawl", timeout=60)
+    return {"markdown": page.markdown, "metadata": page.metadata, "via": page.via}
 
 
 def parse_publish_date(metadata: dict, url: str = "") -> Optional[date]:
@@ -236,9 +229,7 @@ def main() -> None:
     args = p.parse_args()
 
     load_environment()
-    api_key = os.getenv("FIRECRAWL_API_KEY")
-    if not api_key:
-        raise SystemExit("FIRECRAWL_API_KEY is required")
+    api_key = os.getenv("FIRECRAWL_API_KEY")  # optional: without it, the site itself
 
     conn = get_db_connection()
     failed = 0

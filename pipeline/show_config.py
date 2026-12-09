@@ -387,7 +387,7 @@ _NON_SLUG = re.compile(r"[^a-z0-9]+")
 # /lifepartners earns its place twice over: TAL's RSS uses it as the <link> for promo
 # items ("An Update from Ira", "Ira (Reluctantly) Gives a Graduation Speech"), and it is
 # already sitting in episodes.url on row 3022. Getting one of these wrong costs a wasted
-# Firecrawl call once — but the episode can never gain songs, so it also becomes a
+# page read once — but the episode can never gain songs, so it also becomes a
 # permanent queue resident, and that is the expensive half.
 _TAL_NON_EPISODE_PATHS = frozenset({
     "lifepartners",
@@ -421,7 +421,7 @@ def tal_episode_page_url(title: Optional[str]) -> Optional[str]:
     A derived url can also simply be wrong: TAL's own numbering is not uniform. Verified
     2026-09-04 — /885/bless-this-mess is a 404 while the canonical page is
     /bless-this-mess, and the number-only /896 is a 404 too. That is survivable by
-    construction: a miss costs one Firecrawl call and scrapers/tal/parse.parse_episode
+    construction: a miss costs one page read and scrapers/tal/parse.parse_episode
     drops it on its is_404 branch. It never writes a wrong song.
     """
     if not title:
@@ -441,9 +441,9 @@ def tal_episode_page_url(title: Optional[str]) -> Optional[str]:
 
 
 def is_tal_episode_page_url(url: Optional[str]) -> bool:
-    """Is this a TAL url worth spending a Firecrawl call on to look for songs?
+    """Is this a TAL url worth a page read to look for songs?
 
-    Rejects the four ways the scrape has sent, or could send, Firecrawl somewhere useless
+    Rejects the four ways the scrape has sent, or could send, the page read somewhere useless
     or unsafe (all verified live 2026-09-04):
 
       1. An api.taddy.org identity url — the 2026-08 regression this module's caller
@@ -461,7 +461,7 @@ def is_tal_episode_page_url(url: Optional[str]) -> bool:
     given TAL page IS an episode. /blackjack and /lifepartners are the same shape and only
     one is an episode, so the answer lives in the denylist above, which is observed rather
     than derived. Something novel and non-episodic in TAL's feed would get through, cost
-    one Firecrawl call, and then sit in the queue — see fetch.get_episodes_missing_songs.
+    one page read, and then sit in the queue — see fetch.get_episodes_missing_songs.
     """
     if not url:
         return False

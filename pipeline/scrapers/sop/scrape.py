@@ -23,7 +23,6 @@ from datetime import datetime
 from pathlib import Path
 from typing import Optional
 
-import httpx
 import psycopg2
 from psycopg2.extras import RealDictCursor
 from dotenv import load_dotenv
@@ -34,7 +33,6 @@ from dotenv import load_dotenv
 
 SOP_BASE_URL = "https://switchedonpop.com"
 SOP_EPISODES_URL = f"{SOP_BASE_URL}/episodes"
-FIRECRAWL_API_URL = "https://api.firecrawl.dev/v1"
 SCRAPE_DELAY = 0.5  # Seconds between requests (be nice to the server)
 SHOW_ID = 1  # SOP is show_id=1 in the database
 
@@ -125,23 +123,20 @@ def insert_songs(conn, episode_id: int, songs: list[dict]) -> int:
 
 
 # =============================================================================
-# Firecrawl
+# Reading a page
 # =============================================================================
 
-def scrape_url(url: str, api_key: str) -> dict:
-    """Scrape a URL via Firecrawl API. Returns {markdown, metadata}."""
-    response = httpx.post(
-        f"{FIRECRAWL_API_URL}/scrape",
-        json={"url": url, "formats": ["markdown"]},
-        headers={"Authorization": f"Bearer {api_key}"},
-        timeout=30,
-    )
-    response.raise_for_status()
-    data = response.json().get("data", {})
-    return {
-        "markdown": data.get("markdown", ""),
-        "metadata": data.get("metadata", {}),
-    }
+def scrape_url(url: str, api_key: Optional[str]) -> dict:
+    """Read a page: switchedonpop.com itself, Firecrawl only if the site won't answer.
+    Returns {markdown, metadata, via}. The parsers below read both readers' markdown
+    the same (checked on the live list and five episode pages, 2026-12-09)."""
+    pipeline_dir = str(Path(__file__).resolve().parents[2])
+    if pipeline_dir not in sys.path:
+        sys.path.insert(0, pipeline_dir)
+    from web_page import read_page
+
+    page = read_page(url, api_key, prefer="direct", timeout=30)
+    return {"markdown": page.markdown, "metadata": page.metadata, "via": page.via}
 
 
 # =============================================================================
@@ -267,9 +262,8 @@ def scrape_new_episodes(
 
     Returns summary dict: {discovered, skipped, scraped, songs_found, errors}
     """
+    # Optional: Firecrawl is only the fallback for a page the site won't serve.
     api_key = os.getenv("FIRECRAWL_API_KEY")
-    if not api_key:
-        raise RuntimeError("FIRECRAWL_API_KEY not set in environment")
 
     conn = get_db_connection()
 
@@ -279,6 +273,13 @@ def scrape_new_episodes(
         list_result = scrape_url(SOP_EPISODES_URL, api_key)
         all_episodes = parse_episode_list(list_result["markdown"])
         print(f"  Found {len(all_episodes)} episodes on list page")
+        if not all_episodes:
+            # The list always shows the newest twenty. None at all means the page's
+            # shape changed under the parser, not that SOP stopped publishing; said
+            # out loud so it can't pass as a quiet week (Anthropic's index read zero
+            # for seven weeks that way, Oct-Dec 2026).
+            raise RuntimeError(f"no episodes parsed from {SOP_EPISODES_URL} "
+                               f"(read via {list_result.get('via')})")
 
         # Step 2: Filter to only new episodes
         existing_urls = get_existing_episode_urls(conn)

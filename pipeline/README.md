@@ -249,7 +249,7 @@ Go to **Actions** → **Pipeline - Update Playlists** → **Run workflow** → p
 | `SPOTIFY_REDIRECT_URI` | `http://127.0.0.1:8080/callback` | Spotify OAuth |
 | `SPOTIFY_CACHE_JSON` | .spotify_cache/.cache contents | Refresh token |
 | `NEON_DATABASE_URL` | list-maker/.env.local | Database |
-| `FIRECRAWL_API_KEY` | list-maker/.env.local | Web scraping |
+| `FIRECRAWL_API_KEY` | list-maker/.env.local | Optional page reader: first for blog posts, fallback for TAL/SOP/Anthropic (`web_page.py`) |
 | `SLACK_WEBHOOK_URL` | Slack app setup (optional) | Notifications |
 
 ### Refreshing Spotify Token

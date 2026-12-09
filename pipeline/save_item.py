@@ -122,9 +122,7 @@ def save_url(url: str, show_slug: str | None, skip_extract: bool = False, sync: 
 
     slug = show_slug or resolve_show(url)
     cfg = get_show(slug)
-    api_key = os.getenv("FIRECRAWL_API_KEY")
-    if not api_key:
-        raise SystemExit("FIRECRAWL_API_KEY is required")
+    api_key = os.getenv("FIRECRAWL_API_KEY")  # optional: without it, the site itself
 
     conn = get_db_connection()
     try:

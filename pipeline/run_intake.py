@@ -51,6 +51,7 @@ from pipeline.scrapers.blog.import_blog import (  # noqa: E402
 )
 from pipeline.scrapers.intake import judge, mentions, notion_log, sources, store  # noqa: E402
 from pipeline.scrapers.intake.sources import Candidate  # noqa: E402
+from pipeline.web_page import PageGone, PageUnreadable  # noqa: E402
 
 # ── the switch ──────────────────────────────────────────────────────────────
 # Flipped True 2026-09-02 evening. The eval floor cleared on Kevin's own labels (he
@@ -79,6 +80,14 @@ MAX_MIRROR_CATCHUP = 100
 # between judging and ingesting) to ingest per run, on top of the day's work. Each is a
 # Firecrawl scrape plus an extraction (~$0.03), so bounded like everything else here.
 MAX_INGEST_CATCHUP = 40
+# A post neither reader can get (the site refuses a plain request and Firecrawl is out
+# of credits, say) is read again each run for this long, then counted as a dead link.
+UNREADABLE_GIVE_UP_DAYS = 21
+# process_candidate's return for such a post (its row is stored as `failed`). When at
+# least this many posts, and half the run's work, came back unreadable, the readers are
+# down rather than one site, and the run fails so the announce step says so.
+UNREADABLE = "unreadable"
+UNREADABLE_RUN_FAILS_AT = 3
 
 SOURCE_CHOICES = ("all", "feeds", "podcast-cited")
 
@@ -110,7 +119,8 @@ def discover(conn, *, groups: str, table_ok: bool, firecrawl_key: Optional[str],
 
     A source that fails is reported and the run continues: one publisher changing its
     HTML must not cost us the other three sources' week. The note says so out loud, so
-    "0 from Anthropic" is never mistaken for "Anthropic published nothing".
+    "0 from Anthropic" is never mistaken for "Anthropic published nothing", and `run`
+    counts each FAILED note as a failure so the run ends red.
 
     `extra_candidates` is the hook for candidates produced elsewhere — anything that
     can be expressed as a `Candidate` joins the same pre-check → judge → log path.
@@ -132,9 +142,6 @@ def discover(conn, *, groups: str, table_ok: bool, firecrawl_key: Optional[str],
 
         for slug in ("anthropic-news", "anthropic-engineering"):
             since = feed_since(conn, slug, table_ok, lookback_days)
-            if not firecrawl_key:
-                notes.append(f"{slug}: skipped (no FIRECRAWL_API_KEY)")
-                continue
             try:
                 items = sources.fetch_anthropic_index(slug, firecrawl_key, since)
                 found.extend(items)
@@ -203,15 +210,22 @@ def dedupe(candidates: Iterable[Candidate]) -> tuple[list[Candidate], int]:
 
 # ── one candidate, start to finish ──────────────────────────────────────────
 
-def scrape_measurements(url: str, firecrawl_key: str) -> tuple[dict, Optional[str]]:
+def scrape_measurements(url: str, firecrawl_key: Optional[str]) -> tuple[dict, Optional[str]]:
     """({text, words, links_out, text_sha256, title, published_on}, scrape_error).
+
+    scrape_error is set only when the page itself is gone (404/410): a dead link is a
+    verdict, not a crash. When neither reader could get the page (Firecrawl out of
+    credits and the site refusing a plain request, say) web_page.PageUnreadable
+    propagates, so the run marks the row failed and judges it next week. Until
+    2026-12-09 any error was "dead", and the week Firecrawl ran out of credits marked
+    every new post dead for good.
 
     Links Out counts http(s) occurrences in the markdown — the same measure the pull
     queue ranked on since June, kept so numbers from the two eras mean the same thing.
     """
     try:
         scraped = scrape_post(url, firecrawl_key)
-    except Exception as exc:  # noqa: BLE001 — a dead link is a verdict, not a crash
+    except PageGone as exc:
         return {}, str(exc)[:200]
     text = (scraped.get("markdown") or "").strip()
     meta = scraped.get("metadata") or {}
@@ -241,7 +255,23 @@ def free_precheck(row: dict, *, already_ingested: bool) -> judge.Precheck:
     )
 
 
-def process_candidate(conn, row: dict, *, already_ingested: bool, firecrawl_key: str,
+def _unreadable(conn, row: dict, exc: Exception) -> str:
+    """Neither reader got the page. Read it again next run, for up to
+    UNREADABLE_GIVE_UP_DAYS after discovery; past that it is as good as a dead link."""
+    discovered = row.get("discovered_at")
+    if discovered is not None and discovered.tzinfo is None:
+        discovered = discovered.replace(tzinfo=timezone.utc)
+    age = (datetime.now(timezone.utc) - discovered).days if discovered else 0
+    if age > UNREADABLE_GIVE_UP_DAYS:
+        store.record_precheck(conn, row["id"], judge.Precheck("dead"),
+                              detail=f"unreadable for {age} days: {exc}")
+        return store.STATUS_SKIPPED
+    log.warning("could not read %s (next run tries again): %s", row["url"], exc)
+    store.mark_unreadable(conn, row["id"], str(exc))
+    return UNREADABLE
+
+
+def process_candidate(conn, row: dict, *, already_ingested: bool, firecrawl_key: Optional[str],
                       openrouter_key: str, rubric_path: Path) -> str:
     """Pre-check → scrape → judge → record. Returns the status the row ended at.
 
@@ -254,7 +284,10 @@ def process_candidate(conn, row: dict, *, already_ingested: bool, firecrawl_key:
         store.record_precheck(conn, row["id"], pre)
         return pre.status
 
-    measured, scrape_error = scrape_measurements(row["url"], firecrawl_key)
+    try:
+        measured, scrape_error = scrape_measurements(row["url"], firecrawl_key)
+    except PageUnreadable as exc:
+        return _unreadable(conn, row, exc)
     if not scrape_error:
         store.record_scrape(
             conn, row["id"], words=measured["words"], links_out=measured["links_out"],
@@ -305,7 +338,7 @@ def ingest_one(conn, row: dict, save_fn: Callable[[str, Optional[str]], bool], *
     """Ingest one candidate through save_item.save_url and record what happened.
 
     SystemExit is caught alongside Exception because `save_url` raises it for
-    operational refusals (no Firecrawl key, no local Obsidian folder for a PDF).
+    operational refusals (no local Obsidian folder for a PDF).
     Letting it escape would abort the run mid-list and strand every remaining row —
     the exact failure the old queue's ingest loop was written to avoid.
     """
@@ -454,7 +487,7 @@ def print_dry_run(notes: list[str], candidates: list[Candidate], collapsed: int,
     anything writes: real feeds, real Neon reads, no scrapes and no model calls."""
     print("\nINTAKE DRY RUN — no Neon writes, no Notion writes, no model calls, no per-post scrapes")
     print("  (discovery itself is live: the OpenAI feed is read and Anthropic's two index")
-    print("   pages are scraped once each — two Firecrawl credits, not one per candidate)")
+    print("   pages are read once each, straight from the site)")
     print(f"  run at {datetime.now(timezone.utc).isoformat(timespec='seconds')}")
     if not table_ok:
         print(f"  ! {store.TABLE} does not exist yet — every candidate reads as new.")
@@ -553,11 +586,13 @@ def require_secrets(args: argparse.Namespace) -> tuple[str, Optional[str], Optio
     # --ensure-log-schema posts nothing, so it is exempt along with --dry-run.
     if not (args.dry_run or args.ensure_log_schema) and not sys.stdin.isatty():
         needed.append(("SLACK_WEBHOOK_URL", os.getenv("SLACK_WEBHOOK_URL")))
-    # Only the mode that actually scrapes and judges needs the scrape and judge keys.
-    # blogs.yml runs --ensure-log-schema as its own step with NOTION_TOKEN alone, and
-    # --overrides-only ingests through save_item, which brings its own.
+    # Only the mode that actually judges needs the judge key. blogs.yml runs
+    # --ensure-log-schema as its own step with NOTION_TOKEN alone, and --overrides-only
+    # ingests through save_item. FIRECRAWL_API_KEY is optional everywhere: it is the
+    # first reader for posts, and without it (or when it is out of credits) each page
+    # is read from the site itself (web_page.read_page).
     if not (args.dry_run or args.overrides_only or args.ensure_log_schema):
-        needed += [("FIRECRAWL_API_KEY", firecrawl_key), ("OPENROUTER_API_KEY", openrouter_key)]
+        needed.append(("OPENROUTER_API_KEY", openrouter_key))
     missing = [name for name, value in needed if not value]
     if missing:
         raise SystemExit(f"missing required secret(s): {', '.join(missing)}")
@@ -663,6 +698,11 @@ def run(args: argparse.Namespace, conn, token: str, firecrawl_key: Optional[str]
     candidates, collapsed = dedupe(found)
     for note in notes:
         log.info("discovery — %s", note)
+        if ": FAILED (" in note and not args.dry_run:
+            # The week goes on from the other sources, but the run ends red so the
+            # announce step says which one. A note alone is a log line nobody reads:
+            # Firecrawl's 402 on Anthropic's indexes (2026-12-07) passed that way.
+            failures += 1
 
     if args.dry_run:
         urls = [c.url for c in candidates]
@@ -699,6 +739,7 @@ def run(args: argparse.Namespace, conn, token: str, firecrawl_key: Optional[str]
     for row in stale:
         if not _mirror(conn, token, notion_log.INTAKE_DB_ID, row["id"], known_pages):
             failures += 1
+    unreadable = 0
     for row in work:
         try:
             status = process_candidate(
@@ -706,6 +747,8 @@ def run(args: argparse.Namespace, conn, token: str, firecrawl_key: Optional[str]
                 firecrawl_key=firecrawl_key, openrouter_key=openrouter_key,
                 rubric_path=judge.RUBRIC_PATH,
             )
+            if status == UNREADABLE:
+                unreadable += 1
             if AUTO_INGEST and status == store.STATUS_JUDGED:
                 # ingest_one swallows the failure by design (one bad row must not end
                 # the week) and returns the bool. Discarding it would leave a failed
@@ -722,6 +765,12 @@ def run(args: argparse.Namespace, conn, token: str, firecrawl_key: Optional[str]
             store.mark_failed(conn, row["id"], str(exc))
         if not _mirror(conn, token, notion_log.INTAKE_DB_ID, row["id"], known_pages):
             failures += 1
+    if unreadable >= UNREADABLE_RUN_FAILS_AT and unreadable * 2 >= len(work):
+        # One site refusing a plain request is a row read again next week; most of the
+        # week unreadable is the readers down (2026-12-07: Firecrawl out of credits).
+        failures += 1
+        log.error("%d of %d post(s) could not be read by either reader; they are read "
+                  "again next run", unreadable, len(work))
 
     # A `judged` row with a `save` verdict is a decision nobody acted on: the shadow
     # runs left 40 of them, and a run that dies between judging and ingesting leaves

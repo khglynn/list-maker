@@ -66,10 +66,9 @@ def cached_text(cand: dict, scrape: Optional[Callable[[str], str]] = None, cache
 
 def default_scrape(url: str) -> str:
     from pipeline.scrapers.blog.import_blog import scrape_post
-    key = os.getenv("FIRECRAWL_API_KEY")
-    if not key:
-        raise SystemExit("FIRECRAWL_API_KEY is required to fetch missing eval texts")
-    return (scrape_post(url, key)["markdown"] or "").strip()
+    # The key is optional: without it (or when Firecrawl refuses) the page is read from
+    # the site itself, and a text that differs from labeling time reports as drifted.
+    return (scrape_post(url, os.getenv("FIRECRAWL_API_KEY"))["markdown"] or "").strip()
 
 
 def judge_row(cand: dict, text: str, decide: Callable[..., J.Decision]) -> dict:

@@ -282,12 +282,13 @@ def test_a_pdf_url_never_opens_a_database_connection(wired) -> None:
     assert wired["ingest"] == [] and wired["extract"] == [] and wired["sync"] == []
 
 
-def test_a_missing_firecrawl_key_fails_before_the_database(monkeypatch, wired) -> None:
+def test_a_missing_firecrawl_key_still_saves_by_reading_the_site(monkeypatch, wired) -> None:
+    # Firecrawl is the first reader, not a requirement: without its key the post is
+    # read from the site itself (web_page.read_page), so the save goes ahead.
     monkeypatch.delenv("FIRECRAWL_API_KEY", raising=False)
 
-    with pytest.raises(SystemExit):
-        save_url("https://www.anthropic.com/news/x", None)
-    assert wired["conns"] == []
+    assert save_url("https://www.anthropic.com/news/x", None) is True
+    assert wired["ingest"] == [("anthropic-blog", "https://www.anthropic.com/news/x", None)]
 
 
 def test_a_saved_url_is_stored_extracted_and_synced(wired) -> None:

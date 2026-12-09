@@ -40,7 +40,7 @@ labels. Re-freeze only on an intentional re-baseline (`build_fixture.py`).
 ./pipeline/venv/bin/python evals/intake/run_eval.py --ci --json report.json      # the weekly gate
 ```
 
-Needs `OPENROUTER_API_KEY` (and `FIRECRAWL_API_KEY` to refill missing texts).
+Needs `OPENROUTER_API_KEY`. Missing texts are refilled by reading each post (Firecrawl first when `FIRECRAWL_API_KEY` is set, the site itself otherwise); a refilled text that differs from labeling time reports as drifted.
 
 ## Reads so far (rubric version = sha prefix of `docs/intake-rubric.md`)
 

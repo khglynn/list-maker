@@ -70,12 +70,12 @@ SHOWS = {
 # and the run must still end RED so the failure is announced (pipeline.yml's announce
 # step reads each step's outcome, so exit 0 means silence).
 #
-# Without this, a Monday where Firecrawl failed on every page exited 0: scrape_new_episodes
+# Without this, a Monday where every page read failed exited 0: scrape_new_episodes
 # returned a summary listing the failures, nothing raised, and the only signal was a line
 # in a log nobody reads. That is the same shape as the eight-month TAL outage this arc
 # exists to close — "found no work" and "could not do the work" reported identically.
 #
-# Any step can set it. Two do: the scrape (Firecrawl failures) and, since 2026-09-04,
+# Any step can set it. Two do: the scrape (pages it could not read) and, since 2026-09-04,
 # the playlist sync (one per dropped batch, one for a truncated playlist read —
 # sync_playlist.STEP_FAILURE_KEY, which spells this same string because importing it
 # from here would be circular).
@@ -403,7 +403,7 @@ def load_env():
     if env_local.exists():
         load_dotenv(env_local)
 
-    # Also check ~/.env for Firecrawl key
+    # Also check ~/.env for the Firecrawl key (the fallback reader)
     home_env = os.path.expanduser("~/.env")
     if os.path.exists(home_env):
         load_dotenv(home_env)

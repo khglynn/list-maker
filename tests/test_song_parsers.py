@@ -20,6 +20,9 @@ to the section under test with a header comment naming its source and capture da
                                          not-yet-published discovery row -- see the file's
                                          own _fixture_note)
 
+The same parsers on pages read straight from the sites (no Firecrawl, the default since
+2026-12-09) are pinned in tests/test_web_page.py, on the *.html fixtures beside these.
+
 A handful of narrower regex behaviours (the Previous/Next nav filter, the "(Album)" and
 leading-underscore filters, an isolated footer regex, an unparseable date, a TAL episode
 with zero or exactly one song) cannot be organically demonstrated by any single real

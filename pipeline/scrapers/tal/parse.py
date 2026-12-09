@@ -27,8 +27,9 @@ def parse_episode(filepath):
     with open(filepath) as f:
         data = json.load(f)
 
-    # Check for 404
-    if "could not be found" in data.get("markdown", ""):
+    # A 404: `gone` from a direct read (web_page.PageGone), or the site's own
+    # "could not be found" page as Firecrawl returns it.
+    if data.get("gone") or "could not be found" in data.get("markdown", ""):
         return {
             "db_id": data["db_id"],
             "is_404": True,

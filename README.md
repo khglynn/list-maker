@@ -56,6 +56,6 @@ See [pipeline/README.md](pipeline/README.md) for full documentation.
 
 - **Database:** Neon (Postgres) - source of truth
 - **Matching:** Custom [Spotify MCP](https://github.com/khglynn/spotify-bulk-actions-mcp)
-- **Scraping:** Firecrawl + Claude
+- **Page reading:** straight from each site (`pipeline/web_page.py`), Firecrawl as the fallback
 - **Transcripts:** Taddy API
 - **Extraction:** OpenAI (gpt-4.1-mini for entity extraction)

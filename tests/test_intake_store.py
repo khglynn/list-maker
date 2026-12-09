@@ -174,7 +174,8 @@ def test_needs_judging_re_judges_a_new_rubric_but_not_pre_check_outcomes() -> No
     assert "status = %s OR (status = ANY(%s)" in sql
     assert "precheck IS NULL" in sql       # a dead link stays dead when the rubric changes
     assert "prompt_version IS DISTINCT FROM %s" in sql
-    assert params == ("discovered", ["judged", "skipped"], "abc123def456", "failed")
+    assert params == ("discovered", ["judged", "skipped"], "abc123def456", "failed",
+                      "%api.firecrawl.dev%")
     assert "saved" not in params[1] and "held" not in params[1]
 
 
@@ -189,9 +190,27 @@ def test_needs_judging_reopens_a_crash_but_not_a_failed_ingest() -> None:
     store.needs_judging(conn, "v2")
     sql, params = conn.calls[0]
     assert "OR (status = %s AND verdict IS NULL AND precheck IS NULL)" in sql
-    assert params == ("discovered", ["judged", "skipped"], "v2", "failed")
+    assert params == ("discovered", ["judged", "skipped"], "v2", "failed", "%api.firecrawl.dev%")
     # still not by way of REJUDGEABLE_STATUSES, which would re-judge ingest failures
     assert "failed" not in params[1]
+
+
+def test_needs_judging_rereads_posts_marked_dead_only_because_firecrawl_refused() -> None:
+    """2026-12-07: Firecrawl's 402 made every new post a "dead link". Those rows carry
+    Firecrawl's API url in failed_reason; a real 404 never does."""
+    conn = _Conn([[]])
+    store.needs_judging(conn, "v2")
+    sql, params = conn.calls[0]
+    assert "OR (precheck = 'dead' AND failed_reason LIKE %s)" in sql
+    assert params[-1] == "%api.firecrawl.dev%"
+
+
+def test_mark_unreadable_clears_precheck_so_the_next_run_reads_it_again() -> None:
+    conn = _Conn([])
+    store.mark_unreadable(conn, 5, "firecrawl: HTTP 402; direct: HTTP 403")
+    sql, params = conn.calls[0]
+    assert "precheck = NULL" in sql and "status = %s" in sql
+    assert params == ("failed", "firecrawl: HTTP 402; direct: HTTP 403", 5)
 
 
 def test_pending_and_limit_are_ordered_newest_post_first() -> None:
