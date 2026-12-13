@@ -61,7 +61,8 @@ RED_HEALTH_STEPS = _steps(preflight="success", **{"import": "success"}, notion="
 
 
 def _entities(health: list[dict], *, steps=None, job="failure", preflight=None) -> dict[str, Finding]:
-    return collect_findings(ENTITIES, steps or RED_HEALTH_STEPS, job, health, preflight)
+    return collect_findings(ENTITIES, steps or RED_HEALTH_STEPS, job, health,
+                            {"preflight": preflight} if preflight else None)
 
 
 class FakeGitHub:
@@ -182,6 +183,26 @@ def test_music_keys_are_scoped_to_the_show_that_ran():
                                             pipeline="failure", feed_check="skipped"), "failure")
     assert set(findings) == {"music-tal:step:preflight", "music-tal:step:spotify_cache",
                              "music-tal:step:pipeline", "music-tal:run"}
+
+
+def test_a_failed_step_is_quoted_in_its_own_words_and_a_passing_one_is_not(tmp_path):
+    """The 2026-12 Spotify outage: issue #96 said only "the step failed" while the log
+    said the sign-in had run out. A step's <id>.txt (common.alert_detail) is the why."""
+    from pipeline.announce import _read_details
+
+    (tmp_path / "pipeline.txt").write_text("Switched On Pop: Spotify sign-in ran out\n\n")
+    (tmp_path / "preflight.txt").write_text("stale words from a step that passed")
+    (tmp_path / "notes.txt").write_text("a mid-run note\n")
+    health, step_details, notes = _read_details(str(tmp_path))
+    assert health is None and notes == ["a mid-run note"]
+    assert set(step_details) == {"pipeline", "preflight"}
+
+    findings = collect_findings(RunContext.build("music", "1"),
+                                _steps(preflight="success", spotify_cache="success",
+                                       pipeline="failure", feed_check="skipped"),
+                                "failure", None, step_details)
+    assert findings["music-sop:step:pipeline"].details == ["Switched On Pop: Spotify sign-in ran out"]
+    assert findings["music-sop:step:preflight"].details == []
 
 
 # ── the decision ────────────────────────────────────────────────────────────────────────

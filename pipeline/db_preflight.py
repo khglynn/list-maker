@@ -24,7 +24,9 @@ from urllib.parse import urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from common import DB_CONNECT_TIMEOUT_SECONDS, get_db_connection, load_environment, post_slack  # noqa: E402
+from common import (  # noqa: E402
+    DB_CONNECT_TIMEOUT_SECONDS, alert_detail, get_db_connection, load_environment, post_slack,
+)
 
 
 def resolved_addresses(host: str) -> list[str]:
@@ -69,14 +71,10 @@ def main() -> None:
         print(message)
         return
     print(message, file=sys.stderr)
-    details_dir = os.getenv("ALERT_DETAILS_DIR")
-    if details_dir:
-        # The workflow's announce step speaks for this run (one message per failure):
-        # hand it the diagnostics, without the headline it writes itself. The first
-        # line of `message` is that headline by construction (see check()).
-        Path(details_dir).mkdir(parents=True, exist_ok=True)
-        (Path(details_dir) / "preflight.txt").write_text(message.split("\n", 1)[-1])
-    else:
+    # The workflow's announce step speaks for this run (one message per failure):
+    # hand it the diagnostics, without the headline it writes itself. The first
+    # line of `message` is that headline by construction (see check()).
+    if not alert_detail("preflight", message.split("\n", 1)[-1]):
         post_slack(message)
     sys.exit(1)
 

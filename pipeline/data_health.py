@@ -18,7 +18,7 @@ from typing import Any, Iterable, Optional
 
 # Allow running as `python pipeline/data_health.py` from the repo root.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from common import get_db_connection, load_environment
+from common import get_db_connection, load_environment, recorded_spotify_signin, spotify_signin_status
 from feed_check import FeedEpisode, feed_recent_dates, feed_recent_episodes
 from show_config import (
     BLOG_NOTION_SHOWS,
@@ -1863,6 +1863,24 @@ def check_optional_null_map(conn) -> CheckResult:
     )
 
 
+def check_spotify_signin(today: date | None = None) -> Optional[CheckResult]:
+    """Days left on the Spotify sign-in the music runs use, as its own check.
+
+    Spotify ends a sign-in 180 days after it was made (since 2026-07-20). The pipeline
+    step reads the date before its first token refresh drops it and leaves it for this
+    step (common.record_spotify_signin), so this runs only in pipeline.yml's feed_check
+    step: None anywhere else. Fails 21 days out, while the playlists still update, so
+    its issue reaches whoever signs in again in time. Once the sign-in has ended the
+    import step fails on its own with the fix in its words, a new message of its own.
+    """
+    found, due = recorded_spotify_signin()
+    if not found:
+        return None
+    status, sentence = spotify_signin_status(due, today)
+    return CheckResult("spotify_signin_countdown", status, sentence,
+                       [] if status == "pass" else [sentence])
+
+
 def run_checks(
     conn, include_feed_check: bool = False, feed_owned: Iterable[str] | None = None
 ) -> list[CheckResult]:
@@ -1960,6 +1978,9 @@ def main() -> None:
             # sit at the end of every music run, which is the point: the music pipeline
             # had no way to fail when its discovery stopped finding anything.
             results = [check_import_caught_up(conn, slugs)]
+            signin = check_spotify_signin()
+            if signin:
+                results.append(signin)
         else:
             # Daily CLI run includes the second-source feed check (the loud import-behind alarm).
             results = run_checks(conn, include_feed_check=True, feed_owned=owned)

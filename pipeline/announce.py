@@ -187,7 +187,7 @@ def collect_findings(
     steps: dict[str, dict],
     job_status: str,
     health: Optional[list[dict]] = None,
-    preflight_detail: Optional[str] = None,
+    step_details: Optional[dict[str, str]] = None,
 ) -> dict[str, Finding]:
     """Everything this run evaluated, keyed for the issue memory.
 
@@ -230,8 +230,9 @@ def collect_findings(
             add(f"step:{step_id}", guide, outcome == "failure" and not any_check_failed)
             continue
         details = []
-        if step_id == "preflight" and outcome == "failure" and preflight_detail:
-            details = [line for line in preflight_detail.splitlines() if line.strip()]
+        own_words = (step_details or {}).get(step_id)
+        if outcome == "failure" and own_words:
+            details = [line for line in own_words.splitlines() if line.strip()]
         add(f"step:{step_id}", guide, outcome == "failure", details=details)
 
     # The `run` key: did the run itself end the way a run should? A cancel is always a
@@ -906,10 +907,13 @@ def announce(
     return Outcome(items, message, posted, actions, notes)
 
 
-def _read_details(details_dir: Optional[str]) -> tuple[Optional[list[dict]], Optional[str], list[str]]:
-    """(health results, preflight diagnostics, notes) left by earlier steps, if any."""
+def _read_details(details_dir: Optional[str]) -> tuple[Optional[list[dict]], dict[str, str], list[str]]:
+    """(health results, each step's own words on why it failed, notes) left by earlier steps.
+
+    A step's words are <dir>/<step id>.txt (common.alert_detail), quoted only if it failed.
+    """
     if not details_dir:
-        return None, None, []
+        return None, {}, []
     root = Path(details_dir)
     health = None
     health_path = root / "health.json"
@@ -919,10 +923,10 @@ def _read_details(details_dir: Optional[str]) -> tuple[Optional[list[dict]], Opt
             health = loaded if isinstance(loaded, list) else None
         except (ValueError, OSError) as exc:
             print(f"announce: unreadable {health_path}: {exc}", file=sys.stderr)
-    preflight = (root / "preflight.txt").read_text() if (root / "preflight.txt").exists() else None
+    step_details = {p.stem: p.read_text(encoding="utf-8") for p in root.glob("*.txt") if p.name != "notes.txt"}
     notes_path = root / "notes.txt"
     notes = [n for n in notes_path.read_text().splitlines() if n.strip()] if notes_path.exists() else []
-    return health, preflight, notes
+    return health, step_details, notes
 
 
 def _summarize(outcome: Outcome) -> str:
@@ -969,8 +973,8 @@ def main(argv: Optional[list[str]] = None) -> int:
         ctx = RunContext.build(args.workflow, args.show_id)
         label = ctx.label
         steps = json.loads(os.getenv("STEPS_JSON") or "{}")
-        health, preflight, notes = _read_details(os.getenv("ALERT_DETAILS_DIR"))
-        findings = collect_findings(ctx, steps, os.getenv("JOB_STATUS", ""), health, preflight)
+        health, step_details, notes = _read_details(os.getenv("ALERT_DETAILS_DIR"))
+        findings = collect_findings(ctx, steps, os.getenv("JOB_STATUS", ""), health, step_details)
         token, repo = os.getenv("GITHUB_TOKEN"), os.getenv("GITHUB_REPOSITORY")
         outcome = announce(
             ctx, findings,

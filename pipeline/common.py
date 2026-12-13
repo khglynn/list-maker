@@ -107,6 +107,25 @@ def alert_note(text: str) -> bool:
         return post_slack(text)
 
 
+def alert_detail(step_id: str, text: str) -> bool:
+    """Why a failing step failed, for the announce step to quote in its message and issue.
+
+    Writes <ALERT_DETAILS_DIR>/<step_id>.txt, where step_id is the workflow step's `id:`
+    (announce reads that file only when that step failed). Returns False outside a
+    workflow with an announce step, so the caller can speak for itself instead.
+    """
+    details_dir = os.getenv("ALERT_DETAILS_DIR")
+    if not details_dir:
+        return False
+    try:
+        Path(details_dir).mkdir(parents=True, exist_ok=True)
+        (Path(details_dir) / f"{step_id}.txt").write_text(text, encoding="utf-8")
+        return True
+    except OSError as exc:  # alerting must never break the run
+        get_logger("pipeline.slack").warning("could not record alert detail: %s", exc)
+        return False
+
+
 def get_repo_root() -> Path:
     """Return the repo root (parent of pipeline/)."""
     return Path(__file__).resolve().parent.parent
@@ -209,6 +228,64 @@ SPOTIFY_SCOPE = (
 )
 
 
+# Where a local run keeps the token; CI writes the SPOTIFY_CACHE_JSON secret to its own
+# path and passes --cache-path. Shared with spotify-bulk-actions-mcp on Kevin's Mac.
+DEFAULT_SPOTIFY_CACHE_PATH = "~/DevKev/personal/spotify-bulk-actions-mcp/.spotify_cache/.cache"
+
+# Since 2026-07-20 a Spotify sign-in lasts 180 days from the moment it was made, and
+# refreshing the access token does not extend it
+# (https://developer.spotify.com/blog/2026-06-18-refresh-token-expiration). The June
+# 2026 sign-in ran out on 2026-12-08 and both music runs went red with "invalid_grant".
+# Spotify exposes no expiry date, so spotify_reauth.py stamps the sign-in time into the
+# cache as SPOTIFY_AUTHORIZED_AT_KEY and every music run counts down from it.
+SPOTIFY_SIGNIN_LIFETIME_DAYS = 180
+SPOTIFY_SIGNIN_WARNING_DAYS = 21  # three weekly TAL runs (and six SOP runs) of notice
+SPOTIFY_AUTHORIZED_AT_KEY = "authorized_at"
+SPOTIFY_REAUTH_HOWTO = (
+    "sign in again on a computer that has the Spotify keys (spotify-bulk-actions-mcp/.env) "
+    "and gh signed in: "
+    "cd pipeline && ./venv/bin/python spotify_reauth.py "
+    "(it opens Spotify, then updates the SPOTIFY_CACHE_JSON secret itself)"
+)
+
+
+class SpotifySigninExpired(RuntimeError):
+    """The stored Spotify sign-in no longer works; only a person signing in again fixes it."""
+
+
+def _signin_expired(reason: str) -> SpotifySigninExpired:
+    return SpotifySigninExpired(
+        f"Spotify sign-in no longer works ({reason}). Spotify ends every sign-in "
+        f"{SPOTIFY_SIGNIN_LIFETIME_DAYS} days after it was made. Fix: {SPOTIFY_REAUTH_HOWTO}"
+    )
+
+
+def spotify_auth_manager(cache_path: str | None = None, open_browser: bool | None = None):
+    """The one SpotifyOAuth every script builds: same app, same scope, same cache."""
+    from spotipy.oauth2 import CacheFileHandler, SpotifyOAuth
+
+    return SpotifyOAuth(
+        client_id=os.getenv("SPOTIFY_CLIENT_ID"),
+        client_secret=os.getenv("SPOTIFY_CLIENT_SECRET"),
+        redirect_uri=os.getenv("SPOTIFY_REDIRECT_URI", "http://127.0.0.1:8080/callback"),
+        scope=SPOTIFY_SCOPE,  # the shared-cache union — never a per-script scope
+        cache_handler=CacheFileHandler(
+            cache_path=os.path.expanduser(cache_path or DEFAULT_SPOTIFY_CACHE_PATH)),
+        # Browser only in a real terminal; CI never reaches the interactive path
+        # (ensure_spotify_token raises first).
+        open_browser=sys.stdin.isatty() if open_browser is None else open_browser,
+    )
+
+
+def get_spotify_client(cache_path: str | None = None):
+    """A ready Spotify client, or a SpotifySigninExpired that says how to fix it."""
+    import spotipy
+
+    auth_manager = spotify_auth_manager(cache_path)
+    ensure_spotify_token(auth_manager)
+    return spotipy.Spotify(auth_manager=auth_manager)
+
+
 def ensure_spotify_token(auth_manager) -> None:
     """Fail fast on a missing/expired Spotify token instead of hanging on spotipy's
     interactive auth flow.
@@ -220,9 +297,18 @@ def ensure_spotify_token(auth_manager) -> None:
 
     Validate the cached token up front (refreshing if expired). If there's still no
     usable token, raise a clear error *only when headless* — in a real terminal we let
-    spotipy run its normal interactive flow so local re-auth still works.
+    spotipy run its normal interactive flow so local re-auth still works. A sign-in
+    Spotify refuses outright (invalid_grant: ended, revoked or replaced) raises
+    everywhere: no flow inside this process can fix it.
     """
-    cached = auth_manager.get_cached_token()
+    try:
+        # spotipy refreshes an expired token inside this call, so a refused sign-in
+        # surfaces here as SpotifyOauthError(error="invalid_grant").
+        cached = auth_manager.get_cached_token()
+    except Exception as exc:  # noqa: BLE001 — re-raised unless it's the refused sign-in
+        if getattr(exc, "error", None) == "invalid_grant":
+            raise _signin_expired(getattr(exc, "error_description", None) or "invalid_grant") from exc
+        raise
     if cached and not auth_manager.is_token_expired(cached):
         return
     if cached:  # present but expired — try a silent refresh
@@ -236,7 +322,73 @@ def ensure_spotify_token(auth_manager) -> None:
                 pass
     # No usable token. Headless → fail loudly + fast; interactive → allow re-auth.
     if not sys.stdin.isatty():
-        raise RuntimeError(
-            "Spotify token missing/expired in a non-interactive context — re-auth locally "
-            "(python spotify_match.py --show-id 1 --limit 1) and update the SPOTIFY_CACHE_JSON secret"
-        )
+        raise _signin_expired("no usable token in the cache")
+
+
+def spotify_signin_due(cache_path: str | None = None):
+    """The date the cached sign-in runs out, or None when the cache doesn't say.
+
+    None for a cache spotify_reauth.py didn't write (no SPOTIFY_AUTHORIZED_AT_KEY) and
+    for an unreadable one.
+    """
+    import json
+    from datetime import date, timedelta
+
+    try:
+        with open(os.path.expanduser(cache_path or DEFAULT_SPOTIFY_CACHE_PATH), encoding="utf-8") as fh:
+            stamped = json.load(fh).get(SPOTIFY_AUTHORIZED_AT_KEY)
+        return date.fromisoformat(str(stamped)[:10]) + timedelta(days=SPOTIFY_SIGNIN_LIFETIME_DAYS)
+    except (OSError, ValueError, AttributeError, TypeError):
+        return None
+
+
+# How the countdown crosses steps in pipeline.yml: the pipeline step reads the stamp
+# before its first token refresh drops it from the cache file (run_pipeline.main) and
+# leaves the date here; the feed_check step's data_health turns it into its own check,
+# with its own issue (data_health.check_spotify_signin).
+SPOTIFY_SIGNIN_RECORD = "spotify_signin.json"
+
+
+def spotify_signin_status(due, today=None) -> tuple[str, str]:
+    """(pass | warn | fail, one sentence) for a sign-in that runs out on `due`.
+
+    Counted in UTC, the way spotify_reauth.py stamps the sign-in: a local date would
+    shift the count by a day every evening in Central time.
+    """
+    from datetime import datetime, timezone
+
+    if due is None:
+        return "warn", ("The Spotify sign-in's date isn't known (the token wasn't saved by "
+                        f"spotify_reauth.py), so it can't be warned about early. Fix: {SPOTIFY_REAUTH_HOWTO}")
+    days_left = (due - (today or datetime.now(timezone.utc).date())).days
+    if days_left > SPOTIFY_SIGNIN_WARNING_DAYS:
+        return "pass", f"Spotify sign-in ends on {due.isoformat()} ({days_left} days left)."
+    when = f"in {days_left} day(s), on {due.isoformat()}" if days_left >= 0 else f"on {due.isoformat()}"
+    return "fail", (f"Spotify sign-in ends {when}; after that no songs reach the playlists. "
+                    f"Fix: {SPOTIFY_REAUTH_HOWTO}")
+
+
+def record_spotify_signin(due) -> bool:
+    """Leave the sign-in's end date for this run's feed_check step. False outside a workflow."""
+    import json
+
+    details_dir = os.getenv("ALERT_DETAILS_DIR")
+    if not details_dir:
+        return False
+    Path(details_dir).mkdir(parents=True, exist_ok=True)
+    (Path(details_dir) / SPOTIFY_SIGNIN_RECORD).write_text(
+        json.dumps({"due": due.isoformat() if due else None}), encoding="utf-8")
+    return True
+
+
+def recorded_spotify_signin():
+    """(found, due) as record_spotify_signin left them; (False, None) when nothing was left."""
+    import json
+    from datetime import date
+
+    details_dir = os.getenv("ALERT_DETAILS_DIR")
+    path = Path(details_dir) / SPOTIFY_SIGNIN_RECORD if details_dir else None
+    if not path or not path.exists():
+        return False, None
+    due = json.loads(path.read_text(encoding="utf-8")).get("due")
+    return True, date.fromisoformat(due) if due else None

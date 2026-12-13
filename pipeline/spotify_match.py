@@ -22,13 +22,12 @@ from typing import Dict, List, Optional, Any
 import psycopg2
 from psycopg2.extras import RealDictCursor
 import spotipy
-from spotipy.oauth2 import SpotifyOAuth
 from spotipy.exceptions import SpotifyException
 from thefuzz import fuzz
 from dotenv import load_dotenv
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from common import SPOTIFY_SCOPE, ensure_spotify_token  # noqa: E402
+from common import get_spotify_client  # noqa: E402
 
 # =============================================================================
 # Constants
@@ -47,25 +46,7 @@ MEDIUM_THRESHOLD = 0.70
 # Spotify Client
 # =============================================================================
 
-DEFAULT_CACHE_PATH = "~/DevKev/personal/spotify-bulk-actions-mcp/.spotify_cache/.cache"
-
-
-def get_spotify_client(cache_path: Optional[str] = None) -> spotipy.Spotify:
-    """Initialize Spotify client with OAuth."""
-    resolved_cache = os.path.expanduser(cache_path or DEFAULT_CACHE_PATH)
-
-    auth_manager = SpotifyOAuth(
-        client_id=os.getenv("SPOTIFY_CLIENT_ID"),
-        client_secret=os.getenv("SPOTIFY_CLIENT_SECRET"),
-        redirect_uri=os.getenv("SPOTIFY_REDIRECT_URI", "http://127.0.0.1:8080/callback"),
-        scope=SPOTIFY_SCOPE,  # the shared-cache union — never a per-script scope
-        cache_path=resolved_cache,
-        # Browser only in a real terminal: local re-auth is one click; CI never
-        # reaches the interactive path (ensure_spotify_token raises first).
-        open_browser=sys.stdin.isatty(),
-    )
-    ensure_spotify_token(auth_manager)
-    return spotipy.Spotify(auth_manager=auth_manager)
+# get_spotify_client is common's: one builder, one scope, one cache, one expiry message.
 
 
 def search_with_retry(sp: spotipy.Spotify, query: str, retries: int = MAX_RETRIES) -> Optional[Dict]:

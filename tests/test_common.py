@@ -111,7 +111,7 @@ def test_ensure_spotify_token_refresh_returns_none_headless_raises(monkeypatch) 
     monkeypatch.setattr("sys.stdin", _FakeStdin(tty=False))
     am = _FakeAuthManager(token={"access_token": "a", "refresh_token": "r"}, expired=True)
     am.refresh_access_token = lambda refresh_token: None
-    with pytest.raises(RuntimeError, match="re-auth"):
+    with pytest.raises(RuntimeError, match="sign in again"):
         ensure_spotify_token(am)
 
 
@@ -123,14 +123,14 @@ def test_ensure_spotify_token_refresh_failure_headless_raises(monkeypatch) -> No
         raise RuntimeError("spotify refresh boom")
 
     am.refresh_access_token = _boom
-    with pytest.raises(RuntimeError, match="re-auth"):
+    with pytest.raises(RuntimeError, match="sign in again"):
         ensure_spotify_token(am)
 
 
 def test_ensure_spotify_token_missing_headless_raises(monkeypatch) -> None:
     monkeypatch.setattr("sys.stdin", _FakeStdin(tty=False))
     am = _FakeAuthManager(token=None, expired=True)
-    with pytest.raises(RuntimeError, match="re-auth"):
+    with pytest.raises(RuntimeError, match="sign in again"):
         ensure_spotify_token(am)
 
 
@@ -141,23 +141,169 @@ def test_ensure_spotify_token_missing_interactive_passes(monkeypatch) -> None:
     ensure_spotify_token(am)  # no raise
 
 
-def test_spotify_builders_share_canonical_scope() -> None:
+def test_spotify_has_one_builder_with_the_canonical_scope(monkeypatch) -> None:
     """These scripts share ONE token cache; per-script scopes mint tokens the
     others reject (the 2026-06-11 incident: a user-library-read re-auth broke
-    the playlist sync). Source-shape guard: every SpotifyOAuth builder must use
-    common.SPOTIFY_SCOPE — a literal scope= string anywhere is the bug returning.
-    (A third builder, scrapers/tal/scoring_match.py, was deleted 2026-09-04 as an
-    unwired duplicate matcher — see PLAN.md PR 6.)"""
+    the playlist sync). Since 2026-12 there is one builder, common.spotify_auth_manager;
+    a SpotifyOAuth( anywhere else in the pipeline is a second builder returning."""
     from pathlib import Path
 
-    builders = [
-        "pipeline/sync_playlist.py",
-        "pipeline/spotify_match.py",
-    ]
-    for rel in builders:
-        src = Path(rel).read_text()
-        assert "scope=SPOTIFY_SCOPE" in src, f"{rel}: must use the canonical scope"
-        assert 'scope="' not in src, f"{rel}: literal scope string found"
+    from pipeline import common
+
+    monkeypatch.setenv("SPOTIFY_CLIENT_ID", "id")
+    monkeypatch.setenv("SPOTIFY_CLIENT_SECRET", "secret")
+    built = common.spotify_auth_manager("/tmp/x", open_browser=False)
+    assert set(built.scope.split()) == set(common.SPOTIFY_SCOPE.split())
+    # Anchored on the module, not the working directory: run from anywhere else, a
+    # relative Path("pipeline") reads nothing and the guard passes without looking.
+    pipeline_dir = Path(common.__file__).resolve().parent
+    scanned = [p for p in pipeline_dir.rglob("*.py")
+               if not any("venv" in part or part == "site-packages" for part in p.parts)]
+    assert {"spotify_match.py", "sync_playlist.py"} <= {p.name for p in scanned}
+    for path in scanned:
+        if path.name != "common.py":
+            assert "SpotifyOAuth(" not in path.read_text(), f"{path}: build through common.spotify_auth_manager"
+
+
+class _RefusedSignin(Exception):
+    """What spotipy raises when Spotify refuses the refresh token (SpotifyOauthError)."""
+
+    error = "invalid_grant"
+    error_description = "Refresh token expired"
+
+
+def test_a_sign_in_spotify_refused_says_how_to_fix_it_even_in_a_terminal(monkeypatch) -> None:
+    """2026-12-09: spotipy refreshed inside get_cached_token, the refusal escaped as a bare
+    SpotifyOauthError, and the issue said only "the music import failed". No flow in this
+    process can fix a refused sign-in, so it raises everywhere, with the fix in the text."""
+    from pipeline.common import SpotifySigninExpired
+
+    monkeypatch.setattr("sys.stdin", _FakeStdin(tty=True))
+    am = _FakeAuthManager(token=None, expired=True)
+
+    def _refused():
+        raise _RefusedSignin()
+
+    am.get_cached_token = _refused
+    with pytest.raises(SpotifySigninExpired, match=r"Refresh token expired.*180 days.*spotify_reauth\.py"):
+        ensure_spotify_token(am)
+
+
+def test_other_spotify_errors_are_not_dressed_up_as_an_ended_sign_in(monkeypatch) -> None:
+    am = _FakeAuthManager(token=None, expired=True)
+
+    def _network():
+        raise ConnectionError("accounts.spotify.com unreachable")
+
+    am.get_cached_token = _network
+    with pytest.raises(ConnectionError):
+        ensure_spotify_token(am)
+
+
+# ---- the 180-day countdown (Spotify's refresh-token expiry, enforced 2026-07-20) ----
+
+def _cache(tmp_path, **fields) -> str:
+    import json
+
+    path = tmp_path / ".cache"
+    path.write_text(json.dumps({"access_token": "a", "refresh_token": "r", **fields}))
+    return str(path)
+
+
+def test_the_sign_in_runs_out_180_days_after_it_was_made(tmp_path) -> None:
+    from datetime import date
+
+    from pipeline.common import spotify_signin_due
+
+    assert spotify_signin_due(_cache(tmp_path, authorized_at="2026-12-14T03:00:00+00:00")) == date(2027, 6, 12)
+
+
+def test_a_cache_without_a_sign_in_date_has_no_end_date(tmp_path) -> None:
+    from datetime import date
+
+    from pipeline.common import spotify_signin_due, spotify_signin_status
+
+    assert spotify_signin_due(_cache(tmp_path)) is None
+    assert spotify_signin_due(str(tmp_path / "missing")) is None
+    status, sentence = spotify_signin_status(None, today=date(2027, 6, 1))
+    assert status == "warn" and "spotify_reauth.py" in sentence  # said, but opens no issue
+
+
+def test_the_countdown_fails_three_weeks_out_and_names_the_fix() -> None:
+    from datetime import date
+
+    from pipeline.common import spotify_signin_status
+
+    due = date(2027, 6, 12)
+    assert spotify_signin_status(due, today=date(2027, 5, 21)) == ("pass", "Spotify sign-in ends on 2027-06-12 (22 days left).")
+    status, sentence = spotify_signin_status(due, today=date(2027, 5, 22))  # 21 days out
+    assert status == "fail" and "in 21 day(s), on 2027-06-12" in sentence and "spotify_reauth.py" in sentence
+    assert "ends on 2027-06-12" in spotify_signin_status(due, today=date(2027, 6, 20))[1]
+
+
+def _frozen_clock(monkeypatch, utc_instant, local_date) -> None:
+    """Freeze "now": datetime.now() at a UTC instant, date.today() at that instant's
+    local date, as a computer in another time zone sees them."""
+    import datetime as dt
+
+    class FrozenDateTime(dt.datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return utc_instant if tz else utc_instant.replace(tzinfo=None)
+
+    class FrozenDate(dt.date):
+        @classmethod
+        def today(cls):
+            return local_date
+
+    monkeypatch.setattr(dt, "datetime", FrozenDateTime)
+    monkeypatch.setattr(dt, "date", FrozenDate)
+
+
+@pytest.mark.parametrize("utc_instant, local_date, tz", [
+    # 19:30 in Austin on Dec 13 is already Dec 14 in UTC (the review's case).
+    ((2026, 12, 14, 1, 30), (2026, 12, 13), "America/Chicago"),
+    # 07:00 in Tokyo on Dec 14 is still Dec 13 in UTC.
+    ((2026, 12, 13, 22, 0), (2026, 12, 14), "Asia/Tokyo"),
+])
+def test_the_countdown_counts_in_utc_like_the_stamp(monkeypatch, utc_instant, local_date, tz) -> None:
+    """Review of #98, round 1: the stamp is a UTC date, the count used the local date,
+    and a test failed on the Air every evening. The UTC date decides, whatever the zone."""
+    import datetime as dt
+
+    from pipeline.common import spotify_signin_status
+
+    instant = dt.datetime(*utc_instant, tzinfo=dt.timezone.utc)
+    monkeypatch.setenv("TZ", tz)
+    _frozen_clock(monkeypatch, instant, dt.date(*local_date))
+    due = dt.date(2026, 12, 24)
+    expected = (due - instant.date()).days
+    assert spotify_signin_status(due)[1].startswith(f"Spotify sign-in ends in {expected} day(s)")
+
+
+def test_the_end_date_crosses_steps_in_the_alert_folder(monkeypatch, tmp_path) -> None:
+    from datetime import date
+
+    from pipeline.common import record_spotify_signin, recorded_spotify_signin
+
+    monkeypatch.delenv("ALERT_DETAILS_DIR", raising=False)
+    assert record_spotify_signin(date(2027, 6, 12)) is False
+    assert recorded_spotify_signin() == (False, None)
+    monkeypatch.setenv("ALERT_DETAILS_DIR", str(tmp_path))
+    assert record_spotify_signin(date(2027, 6, 12)) is True
+    assert recorded_spotify_signin() == (True, date(2027, 6, 12))
+    record_spotify_signin(None)
+    assert recorded_spotify_signin() == (True, None)
+
+
+def test_alert_detail_is_the_step_s_own_file_and_nothing_outside_a_workflow(monkeypatch, tmp_path) -> None:
+    from pipeline.common import alert_detail
+
+    monkeypatch.delenv("ALERT_DETAILS_DIR", raising=False)
+    assert alert_detail("pipeline", "why") is False
+    monkeypatch.setenv("ALERT_DETAILS_DIR", str(tmp_path / "d"))
+    assert alert_detail("pipeline", "why") is True
+    assert (tmp_path / "d" / "pipeline.txt").read_text() == "why"
 
 
 # ---- Neon connection: connect timeout + bounded retry (the 2026-08-31 41-minute run) ----

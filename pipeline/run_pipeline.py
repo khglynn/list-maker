@@ -39,7 +39,9 @@ PIPELINE_DIR = Path(__file__).resolve().parent
 # Allow `from common import ...` both when run as a script from pipeline/ and when
 # imported as pipeline.run_pipeline (tests) — same pattern as run_new_episodes.py.
 sys.path.insert(0, str(PIPELINE_DIR))
-from common import get_db_connection  # noqa: E402
+from common import (  # noqa: E402
+    alert_detail, get_db_connection, record_spotify_signin, spotify_signin_due, spotify_signin_status,
+)
 
 # Prefer the project venv locally; fall back to the running interpreter — CI runs
 # on the runner's Python (deps installed there) where the venv path doesn't exist.
@@ -426,6 +428,18 @@ def main():
             print(f"Error: --show-id must be a number (1-3) or 'all'", file=sys.stderr)
             sys.exit(1)
 
+    # The Spotify sign-in's end date, read once and BEFORE any show runs: the first
+    # token refresh rewrites the cache from Spotify's reply, which drops the stamp
+    # spotify_reauth.py wrote (with --show-id all, SOP's refresh would hide it from TAL).
+    # In pipeline.yml the date goes to the feed_check step, whose data_health check gives
+    # it an issue of its own; the import itself stays green while the sign-in works.
+    if any(SHOWS[s]["type"] == "music" for s in show_ids if s in SHOWS):
+        signin_due = spotify_signin_due(args.cache_path)
+        if not record_spotify_signin(signin_due):
+            status, sentence = spotify_signin_status(signin_due)
+            if status == "fail":
+                print(f"\n  ⚠ {sentence}")
+
     # Run pipeline for each show
     all_summaries = []
     any_failed = False
@@ -460,6 +474,12 @@ def main():
         print(json.dumps(output, indent=2))
 
     if any_failed:
+        # Why, in the run's own words, for the issue and the Slack line: "pipeline" is
+        # this script's step id in pipeline.yml. Outside a workflow this does nothing.
+        alert_detail("pipeline", "\n".join(
+            f"{s.get('show_name') or 'show ' + str(s.get('show_id'))}: {s.get('error') or 'failed'}"
+            for s in all_summaries if not s.get("success")
+        ))
         sys.exit(1)
 
 

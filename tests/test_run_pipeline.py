@@ -247,3 +247,75 @@ def test_record_step_failures_tolerates_a_step_that_returns_nothing() -> None:
     run_pipeline.record_step_failures(summary, "scrape", {})
 
     assert summary["success"] is True
+
+
+# --- the Spotify sign-in: its end date read once, before any show (2026-12) ----------
+
+
+def _stamped_cache(tmp_path, days_ago: int):
+    import json
+    from datetime import datetime, timedelta, timezone
+
+    cache = tmp_path / ".cache"
+    signed_in = datetime.now(timezone.utc) - timedelta(days=days_ago)
+    cache.write_text(json.dumps({"refresh_token": "r", "authorized_at": signed_in.isoformat()}))
+    return cache, (signed_in + timedelta(days=180)).date()
+
+
+def _main(monkeypatch, cache, show_id: str, shows_run: list) -> None:
+    import json
+
+    def _show_that_refreshes(**kw):
+        # What spotipy does on the first call: Spotify's reply saved over the cache,
+        # without the stamp. With --show-id all, SOP doing this used to hide it from TAL.
+        cache.write_text(json.dumps({"access_token": "new", "refresh_token": "r", "expires_at": 1}))
+        shows_run.append(kw["show_id"])
+        return {"show_id": kw["show_id"], "show_name": "x", "success": True, "error": None}
+
+    monkeypatch.setattr(run_pipeline, "load_env", lambda: None)
+    monkeypatch.setattr(run_pipeline, "run_pipeline", _show_that_refreshes)
+    monkeypatch.setattr("sys.argv", ["run_pipeline.py", "--show-id", show_id, "--yes",
+                                     "--cache-path", str(cache)])
+    run_pipeline.main()
+
+
+def test_the_end_date_is_read_once_before_any_show_refreshes_the_token(monkeypatch, tmp_path) -> None:
+    """Every scheduled run starts with an hour-old access token, so the first Spotify call
+    rewrites the cache without the stamp. Read before any show, the date survives, and
+    the import stays green while the sign-in works: the countdown is the feed_check
+    step's own check (data_health.check_spotify_signin), with an issue of its own."""
+    from pipeline.common import recorded_spotify_signin
+
+    cache, due = _stamped_cache(tmp_path, days_ago=170)
+    monkeypatch.setenv("ALERT_DETAILS_DIR", str(tmp_path / "alerts"))
+    shows_run: list = []
+
+    _main(monkeypatch, cache, "all", shows_run)  # no SystemExit: the run stayed green
+
+    assert shows_run == [1, 2, 3]
+    assert recorded_spotify_signin() == (True, due)
+
+
+def test_a_local_run_says_the_sign_in_ends_soon_in_its_output(monkeypatch, tmp_path, capsys) -> None:
+    cache, _due = _stamped_cache(tmp_path, days_ago=170)  # 10 days left
+    monkeypatch.delenv("ALERT_DETAILS_DIR", raising=False)
+
+    _main(monkeypatch, cache, "2", [])
+
+    assert "Spotify sign-in ends in 10 day(s)" in capsys.readouterr().out
+
+
+def test_a_failed_run_leaves_its_reason_for_the_announce_step(monkeypatch, tmp_path) -> None:
+    """Issue #96 said "the step failed" while the log said why. pipeline.txt is the why."""
+    monkeypatch.setenv("ALERT_DETAILS_DIR", str(tmp_path))
+    monkeypatch.setattr(run_pipeline, "load_env", lambda: None)
+    monkeypatch.setattr(run_pipeline, "spotify_signin_due", lambda cache_path=None: None)
+    monkeypatch.setattr("sys.argv", ["run_pipeline.py", "--show-id", "1", "--yes"])
+    monkeypatch.setattr(run_pipeline, "run_pipeline", lambda **kw: {
+        "show_id": 1, "show_name": "Switched On Pop", "success": False,
+        "error": "Matching failed: Spotify sign-in no longer works (Refresh token revoked)"})
+
+    with pytest.raises(SystemExit):
+        run_pipeline.main()
+    assert (tmp_path / "pipeline.txt").read_text() == (
+        "Switched On Pop: Matching failed: Spotify sign-in no longer works (Refresh token revoked)")
