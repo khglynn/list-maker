@@ -39,7 +39,7 @@ PIPELINE_DIR = Path(__file__).resolve().parent
 # Allow `from common import ...` both when run as a script from pipeline/ and when
 # imported as pipeline.run_pipeline (tests) — same pattern as run_new_episodes.py.
 sys.path.insert(0, str(PIPELINE_DIR))
-from common import get_db_connection  # noqa: E402
+from common import alert_detail, get_db_connection, spotify_signin_warning  # noqa: E402
 
 # Prefer the project venv locally; fall back to the running interpreter — CI runs
 # on the runner's Python (deps installed there) where the venv path doesn't exist.
@@ -308,6 +308,14 @@ def run_pipeline(
             traceback.print_exc()
             return summary
 
+        # A working sign-in that ends soon reddens the run while it still works, so the
+        # issue it opens reaches whoever signs in again before the playlists go dark.
+        signin_warning = spotify_signin_warning(cache_path)
+        if signin_warning:
+            summary["success"] = False
+            summary["error"] = "; ".join(filter(None, [summary.get("error"), signin_warning]))
+            print(f"\n  ⚠ {signin_warning}")
+
     summary["completed_at"] = _utc_now_iso()
 
     # Print final summary
@@ -460,6 +468,12 @@ def main():
         print(json.dumps(output, indent=2))
 
     if any_failed:
+        # Why, in the run's own words, for the issue and the Slack line: "pipeline" is
+        # this script's step id in pipeline.yml. Outside a workflow this does nothing.
+        alert_detail("pipeline", "\n".join(
+            f"{s.get('show_name') or 'show ' + str(s.get('show_id'))}: {s.get('error') or 'failed'}"
+            for s in all_summaries if not s.get("success")
+        ))
         sys.exit(1)
 
 

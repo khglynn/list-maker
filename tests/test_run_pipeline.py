@@ -86,9 +86,12 @@ def test_discovery_failure_raises_instead_of_passing_silently(monkeypatch) -> No
 # the same shape as the outage this arc exists to close.
 # ---------------------------------------------------------------------------
 
-def _music_show(monkeypatch, scrape_result: dict, sync_result: dict | None = None) -> dict:
-    """Run the orchestrator for TAL with every step faked. No network, no DB."""
+def _music_show(monkeypatch, scrape_result: dict, sync_result: dict | None = None,
+                signin_warning: str | None = None) -> dict:
+    """Run the orchestrator for TAL with every step faked. No network, no DB, and no
+    reading of a real Spotify token cache on whatever machine runs the tests."""
     ran: list[str] = []
+    monkeypatch.setattr(run_pipeline, "spotify_signin_warning", lambda cache_path=None: signin_warning)
 
     def _scrape(show_id, dry_run, yes):
         ran.append("scrape")
@@ -247,3 +250,38 @@ def test_record_step_failures_tolerates_a_step_that_returns_nothing() -> None:
     run_pipeline.record_step_failures(summary, "scrape", {})
 
     assert summary["success"] is True
+
+
+# --- the Spotify sign-in: warned before it ends, explained when it has (2026-12) -------
+
+
+def test_a_sign_in_that_ends_soon_reddens_a_working_run(monkeypatch) -> None:
+    """Spotify ends a sign-in 180 days after it was made; the June one died on 12-08 with
+    no warning and both music runs went red for a week. Red three weeks early, while the
+    run still works, is the only signal that reaches a person before the playlists stop."""
+    summary = _music_show(monkeypatch, _CLEAN_SCRAPE, signin_warning="Spotify sign-in ends in 5 day(s)")
+
+    assert summary["_ran"] == ["scrape", "match", "sync"], "the warning must not cost the run its work"
+    assert summary["success"] is False
+    assert summary["error"] == "Spotify sign-in ends in 5 day(s)"
+
+
+def test_the_sign_in_warning_keeps_another_failure_beside_it(monkeypatch) -> None:
+    summary = _music_show(monkeypatch, {"fetched": 0, "failures": 2}, signin_warning="sign-in ends soon")
+
+    assert summary["error"] == "scrape: 2 item(s) failed; sign-in ends soon"
+
+
+def test_a_failed_run_leaves_its_reason_for_the_announce_step(monkeypatch, tmp_path) -> None:
+    """Issue #96 said "the step failed" while the log said why. pipeline.txt is the why."""
+    monkeypatch.setenv("ALERT_DETAILS_DIR", str(tmp_path))
+    monkeypatch.setattr(run_pipeline, "load_env", lambda: None)
+    monkeypatch.setattr("sys.argv", ["run_pipeline.py", "--show-id", "1", "--yes"])
+    monkeypatch.setattr(run_pipeline, "run_pipeline", lambda **kw: {
+        "show_id": 1, "show_name": "Switched On Pop", "success": False,
+        "error": "Matching failed: Spotify sign-in no longer works (Refresh token revoked)"})
+
+    with pytest.raises(SystemExit):
+        run_pipeline.main()
+    assert (tmp_path / "pipeline.txt").read_text() == (
+        "Switched On Pop: Matching failed: Spotify sign-in no longer works (Refresh token revoked)")

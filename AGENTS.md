@@ -112,7 +112,7 @@ The pipeline runs automatically. The **durable trigger** is the Cloudflare Worke
 
 **Secrets:** `SPOTIFY_CLIENT_ID/SECRET/REDIRECT_URI/CACHE_JSON`, `NEON_DATABASE_URL`, `FIRECRAWL_API_KEY`, `SLACK_WEBHOOK_URL`, `OPENROUTER_API_KEY` (the two intake judge models, and entity extraction in any step whose env carries it: `extract_entities.resolve_route` prefers it), `OPENAI_API_KEY` (the fallback extraction route and Whisper; OpenAI closed that account 2026-11-14, so a step with only this key fails extraction), `NOTION_TOKEN`, `TADDY_USER_ID/API_KEY`. Cloudflare Worker secret: `GH_PAT` (+ optional `SLACK_WEBHOOK_URL`, `TRIGGER_TOKEN`).
 
-**If Spotify auth fails:** Re-auth locally (`python spotify_match.py --show-id 1 --limit 1`), then update `SPOTIFY_CACHE_JSON` secret with new `.spotify_cache/.cache` contents.
+**Spotify sign-in (every 6 months):** Spotify ends a sign-in 180 days after it is made (since 2026-07-20; refreshing doesn't extend it). On a computer with list-maker's `.env.local` and `gh` signed in, `cd pipeline && ./venv/bin/python spotify_reauth.py` signs in, updates the `SPOTIFY_CACHE_JSON` secret and starts both music runs. Each music run goes red three weeks before the next end (`common.spotify_signin_warning`), so its issue arrives while the playlists still work.
 
 See `pipeline/README.md` for orchestrator docs, `evals/README.md` for the eval harness, `cloudflare-trigger/README.md` for the trigger.
 

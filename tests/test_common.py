@@ -111,7 +111,7 @@ def test_ensure_spotify_token_refresh_returns_none_headless_raises(monkeypatch) 
     monkeypatch.setattr("sys.stdin", _FakeStdin(tty=False))
     am = _FakeAuthManager(token={"access_token": "a", "refresh_token": "r"}, expired=True)
     am.refresh_access_token = lambda refresh_token: None
-    with pytest.raises(RuntimeError, match="re-auth"):
+    with pytest.raises(RuntimeError, match="sign in again"):
         ensure_spotify_token(am)
 
 
@@ -123,14 +123,14 @@ def test_ensure_spotify_token_refresh_failure_headless_raises(monkeypatch) -> No
         raise RuntimeError("spotify refresh boom")
 
     am.refresh_access_token = _boom
-    with pytest.raises(RuntimeError, match="re-auth"):
+    with pytest.raises(RuntimeError, match="sign in again"):
         ensure_spotify_token(am)
 
 
 def test_ensure_spotify_token_missing_headless_raises(monkeypatch) -> None:
     monkeypatch.setattr("sys.stdin", _FakeStdin(tty=False))
     am = _FakeAuthManager(token=None, expired=True)
-    with pytest.raises(RuntimeError, match="re-auth"):
+    with pytest.raises(RuntimeError, match="sign in again"):
         ensure_spotify_token(am)
 
 
@@ -141,23 +141,110 @@ def test_ensure_spotify_token_missing_interactive_passes(monkeypatch) -> None:
     ensure_spotify_token(am)  # no raise
 
 
-def test_spotify_builders_share_canonical_scope() -> None:
+def test_spotify_has_one_builder_with_the_canonical_scope(monkeypatch) -> None:
     """These scripts share ONE token cache; per-script scopes mint tokens the
     others reject (the 2026-06-11 incident: a user-library-read re-auth broke
-    the playlist sync). Source-shape guard: every SpotifyOAuth builder must use
-    common.SPOTIFY_SCOPE — a literal scope= string anywhere is the bug returning.
-    (A third builder, scrapers/tal/scoring_match.py, was deleted 2026-09-04 as an
-    unwired duplicate matcher — see PLAN.md PR 6.)"""
+    the playlist sync). Since 2026-12 there is one builder, common.spotify_auth_manager;
+    a SpotifyOAuth( anywhere else in the pipeline is a second builder returning."""
     from pathlib import Path
 
-    builders = [
-        "pipeline/sync_playlist.py",
-        "pipeline/spotify_match.py",
-    ]
-    for rel in builders:
-        src = Path(rel).read_text()
-        assert "scope=SPOTIFY_SCOPE" in src, f"{rel}: must use the canonical scope"
-        assert 'scope="' not in src, f"{rel}: literal scope string found"
+    from pipeline import common
+
+    monkeypatch.setenv("SPOTIFY_CLIENT_ID", "id")
+    monkeypatch.setenv("SPOTIFY_CLIENT_SECRET", "secret")
+    built = common.spotify_auth_manager("/tmp/x", open_browser=False)
+    assert set(built.scope.split()) == set(common.SPOTIFY_SCOPE.split())
+    for path in Path("pipeline").rglob("*.py"):
+        if "venv" in path.parts or path.name == "common.py":
+            continue
+        assert "SpotifyOAuth(" not in path.read_text(), f"{path}: build through common.spotify_auth_manager"
+
+
+class _RefusedSignin(Exception):
+    """What spotipy raises when Spotify refuses the refresh token (SpotifyOauthError)."""
+
+    error = "invalid_grant"
+    error_description = "Refresh token expired"
+
+
+def test_a_sign_in_spotify_refused_says_how_to_fix_it_even_in_a_terminal(monkeypatch) -> None:
+    """2026-12-09: spotipy refreshed inside get_cached_token, the refusal escaped as a bare
+    SpotifyOauthError, and the issue said only "the music import failed". No flow in this
+    process can fix a refused sign-in, so it raises everywhere, with the fix in the text."""
+    from pipeline.common import SpotifySigninExpired
+
+    monkeypatch.setattr("sys.stdin", _FakeStdin(tty=True))
+    am = _FakeAuthManager(token=None, expired=True)
+
+    def _refused():
+        raise _RefusedSignin()
+
+    am.get_cached_token = _refused
+    with pytest.raises(SpotifySigninExpired, match=r"Refresh token expired.*180 days.*spotify_reauth\.py"):
+        ensure_spotify_token(am)
+
+
+def test_other_spotify_errors_are_not_dressed_up_as_an_ended_sign_in(monkeypatch) -> None:
+    am = _FakeAuthManager(token=None, expired=True)
+
+    def _network():
+        raise ConnectionError("accounts.spotify.com unreachable")
+
+    am.get_cached_token = _network
+    with pytest.raises(ConnectionError):
+        ensure_spotify_token(am)
+
+
+# ---- the 180-day countdown (Spotify's refresh-token expiry, enforced 2026-07-20) ----
+
+def _cache(tmp_path, **fields) -> str:
+    import json
+
+    path = tmp_path / ".cache"
+    path.write_text(json.dumps({"access_token": "a", "refresh_token": "r", **fields}))
+    return str(path)
+
+
+def test_the_sign_in_runs_out_180_days_after_it_was_made(tmp_path) -> None:
+    from datetime import date
+
+    from pipeline.common import spotify_signin_due
+
+    assert spotify_signin_due(_cache(tmp_path, authorized_at="2026-12-14T03:00:00+00:00")) == date(2027, 6, 12)
+
+
+def test_a_cache_without_a_sign_in_date_warns_nothing(tmp_path) -> None:
+    """The old-style cache (before spotify_reauth.py) and a missing file both say nothing:
+    the run's own token check speaks for those."""
+    from datetime import date
+
+    from pipeline.common import spotify_signin_due, spotify_signin_warning
+
+    assert spotify_signin_due(_cache(tmp_path)) is None
+    assert spotify_signin_due(str(tmp_path / "missing")) is None
+    assert spotify_signin_warning(_cache(tmp_path), today=date(2027, 6, 1)) is None
+
+
+def test_the_warning_starts_three_weeks_out_and_names_the_fix(tmp_path) -> None:
+    from datetime import date
+
+    from pipeline.common import spotify_signin_warning
+
+    cache = _cache(tmp_path, authorized_at="2026-12-14T03:00:00+00:00")  # due 2027-06-12
+    assert spotify_signin_warning(cache, today=date(2027, 5, 21)) is None  # 22 days out
+    warning = spotify_signin_warning(cache, today=date(2027, 5, 22))  # 21 days out
+    assert "in 21 day(s), on 2027-06-12" in warning and "spotify_reauth.py" in warning
+    assert "ends on 2027-06-12" in spotify_signin_warning(cache, today=date(2027, 6, 20))
+
+
+def test_alert_detail_is_the_step_s_own_file_and_nothing_outside_a_workflow(monkeypatch, tmp_path) -> None:
+    from pipeline.common import alert_detail
+
+    monkeypatch.delenv("ALERT_DETAILS_DIR", raising=False)
+    assert alert_detail("pipeline", "why") is False
+    monkeypatch.setenv("ALERT_DETAILS_DIR", str(tmp_path / "d"))
+    assert alert_detail("pipeline", "why") is True
+    assert (tmp_path / "d" / "pipeline.txt").read_text() == "why"
 
 
 # ---- Neon connection: connect timeout + bounded retry (the 2026-08-31 41-minute run) ----

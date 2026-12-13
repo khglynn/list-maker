@@ -252,12 +252,19 @@ Go to **Actions** → **Pipeline - Update Playlists** → **Run workflow** → p
 | `FIRECRAWL_API_KEY` | list-maker/.env.local | Optional page reader: first for blog posts, fallback for TAL/SOP/Anthropic (`web_page.py`) |
 | `SLACK_WEBHOOK_URL` | Slack app setup (optional) | Notifications |
 
-### Refreshing Spotify Token
+### Signing in to Spotify again (every 6 months)
 
-If the pipeline fails with an auth error:
-1. Run locally: `python spotify_match.py --show-id 1 --limit 1` (triggers OAuth flow)
-2. Copy the updated `.spotify_cache/.cache` file contents
-3. Update the `SPOTIFY_CACHE_JSON` GitHub secret with the new JSON
+Spotify ends a sign-in 180 days after it was made, and refreshing doesn't extend it. Every
+music run goes red three weeks before the end, saying so. Then, on a computer with this
+repo's `.env.local` (or spotify-bulk-actions-mcp's) and `gh` signed in:
+
+```bash
+cd pipeline && ./venv/bin/python spotify_reauth.py          # browser on this computer
+cd pipeline && ./venv/bin/python spotify_reauth.py --paste  # browser on another device
+```
+
+It signs in, stamps the date the countdown reads, checks the account, updates the
+`SPOTIFY_CACHE_JSON` secret and starts the TAL and SOP runs.
 
 ---
 
@@ -267,6 +274,7 @@ If the pipeline fails with an auth error:
 |--------|---------|-----|
 | `spotify_match.py` | Match songs to Spotify | `python spotify_match.py --show-id 1` |
 | `sync_playlist.py` | Sync matched songs to playlist | `python sync_playlist.py --show-id 1` |
+| `spotify_reauth.py` | Sign in to Spotify again (every 6 months) | `python spotify_reauth.py` |
 | `scrapers/sop/scrape.py` | Scrape new SOP episodes | `python scrapers/sop/scrape.py --execute` |
 | `scrapers/tal/scrape.py` | Scrape new TAL episodes | `python scrapers/tal/scrape.py --execute` |
 

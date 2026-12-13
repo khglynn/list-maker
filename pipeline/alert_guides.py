@@ -142,9 +142,9 @@ STEP_GUIDES: dict[str, Guide] = {
     ),
     "music:pipeline": Guide(
         "The music import failed",
-        "the Spotify login expired (re-auth locally and update SPOTIFY_CACHE_JSON), the website scrape "
-        "broke, or the site (and Firecrawl, its fallback) would not serve the page.",
-        "the first error line in the step's log.",
+        "the Spotify sign-in ended or ends soon (it lasts 180 days; run pipeline/spotify_reauth.py), "
+        "the website scrape broke, or the site (and Firecrawl, its fallback) would not serve the page.",
+        "the reason quoted above, else the first error line in the step's log.",
     ),
     "music:feed_check": Guide(
         "The feed check crashed before it could report",
