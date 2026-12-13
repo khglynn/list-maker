@@ -276,6 +276,10 @@ def run_pipeline(
 
     # Step 2 & 3: Spotify match + sync (only for music shows)
     if show["type"] == "music":
+        # Read BEFORE any Spotify call: the run's first token refresh rewrites the cache
+        # file from Spotify's reply, which drops the sign-in stamp this counts from.
+        signin_warning = spotify_signin_warning(cache_path)
+
         # Step 2: Match songs to Spotify
         try:
             print(f"\n--- Step 2: Match songs to Spotify ---")
@@ -310,7 +314,8 @@ def run_pipeline(
 
         # A working sign-in that ends soon reddens the run while it still works, so the
         # issue it opens reaches whoever signs in again before the playlists go dark.
-        signin_warning = spotify_signin_warning(cache_path)
+        # Known trade: a red pipeline step skips pipeline.yml's feed_check for those
+        # three weeks; the daily entities run's feed backstop still watches both shows.
         if signin_warning:
             summary["success"] = False
             summary["error"] = "; ".join(filter(None, [summary.get("error"), signin_warning]))

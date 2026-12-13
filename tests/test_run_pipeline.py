@@ -285,3 +285,29 @@ def test_a_failed_run_leaves_its_reason_for_the_announce_step(monkeypatch, tmp_p
         run_pipeline.main()
     assert (tmp_path / "pipeline.txt").read_text() == (
         "Switched On Pop: Matching failed: Spotify sign-in no longer works (Refresh token revoked)")
+
+
+def test_the_warning_survives_spotipy_rewriting_the_cache_mid_run(monkeypatch, tmp_path) -> None:
+    """Review of #98: every scheduled run starts with an hour-old access token, so the
+    first Spotify call refreshes it and spotipy saves Spotify's reply over the cache file,
+    without the sign-in stamp. Read after the match, the countdown found nothing. No stub
+    here: a real stamped cache, rewritten by the fake match the way spotipy does it."""
+    import json
+    from datetime import datetime, timedelta, timezone
+
+    cache = tmp_path / ".cache"
+    signed_in = datetime.now(timezone.utc) - timedelta(days=170)  # 10 days left
+    cache.write_text(json.dumps({"refresh_token": "r", "authorized_at": signed_in.isoformat()}))
+
+    def _match_that_refreshes(show_id, dry_run, cache_path):
+        cache.write_text(json.dumps({"access_token": "new", "refresh_token": "r", "expires_at": 1}))
+        return {"high": 0}
+
+    monkeypatch.setattr(run_pipeline, "run_scrape", lambda show_id, dry_run, yes: dict(_CLEAN_SCRAPE))
+    monkeypatch.setattr(run_pipeline, "run_match", _match_that_refreshes)
+    monkeypatch.setattr(run_pipeline, "run_sync", lambda show_id, dry_run, cache_path: {"added": 0})
+
+    summary = run_pipeline.run_pipeline(show_id=2, dry_run=False, yes=True, cache_path=str(cache))
+
+    assert summary["success"] is False
+    assert "Spotify sign-in ends in 10 day(s)" in summary["error"]
