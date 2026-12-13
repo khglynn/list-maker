@@ -11,13 +11,14 @@ so twice a year someone has to sign in again. This is that whole job in one comm
    with --paste, prints the link instead and asks for the address you landed on,
    for when the browser is on another device;
 2. stamps the sign-in time into the token cache, which is what lets every music run warn
-   three weeks before the next expiry (common.spotify_signin_warning);
+   three weeks before the next expiry (data_health.check_spotify_signin);
 3. checks the new sign-in can read your account and playlists;
 4. updates the SPOTIFY_CACHE_JSON GitHub secret (with the gh command line, signed in);
 5. starts the TAL and SOP music runs, which re-check the playlists end to end.
 
-Needs SPOTIFY_CLIENT_ID / SPOTIFY_CLIENT_SECRET (spotify-bulk-actions-mcp/.env or
-list-maker's .env.local), and gh signed in to an account that can write the repo's secrets.
+Needs SPOTIFY_CLIENT_ID / SPOTIFY_CLIENT_SECRET, which live in spotify-bulk-actions-mcp/.env
+(list-maker's own .env.local files are read too), and gh signed in to an account that can
+write the repo's secrets.
 """
 
 from __future__ import annotations
@@ -108,8 +109,8 @@ def main(argv=None) -> int:
     load_environment()
     missing = [k for k in ("SPOTIFY_CLIENT_ID", "SPOTIFY_CLIENT_SECRET") if not os.getenv(k)]
     if missing:
-        print(f"Missing {', '.join(missing)}: run this where spotify-bulk-actions-mcp/.env "
-              "or list-maker's .env.local has them.", file=sys.stderr)
+        print(f"Missing {', '.join(missing)}: run this on the computer whose "
+              "~/DevKev/personal/spotify-bulk-actions-mcp/.env holds the Spotify keys.", file=sys.stderr)
         return 2
     if not (args.no_secret and args.no_run) and not shutil.which("gh"):
         print("The gh command line isn't installed here; add --no-secret --no-run, then paste "

@@ -1921,3 +1921,44 @@ def test_weekend_recaps_without_transcripts_do_not_read_as_a_lag(monkeypatch) ->
     monkeypatch.setattr(dh, "_today", lambda: date(2026, 11, 30))
     result = dh.check_transcript_coverage(conn=None)
     assert result.status == "pass", result.details
+
+
+# --- the Spotify sign-in countdown: its own check, its own issue (#98 review) ----------
+
+
+def test_the_sign_in_countdown_runs_only_where_the_music_run_left_a_date(monkeypatch, tmp_path) -> None:
+    """Outside pipeline.yml's feed_check step nothing recorded a date: no check at all,
+    rather than a made-up pass that would close a real issue."""
+    from pipeline.data_health import check_spotify_signin
+
+    monkeypatch.delenv("ALERT_DETAILS_DIR", raising=False)
+    assert check_spotify_signin() is None
+    monkeypatch.setenv("ALERT_DETAILS_DIR", str(tmp_path))
+    assert check_spotify_signin() is None
+
+
+def test_the_sign_in_countdown_fails_three_weeks_out_with_its_own_name(monkeypatch, tmp_path) -> None:
+    """Its own check name is its own issue ("Spotify's sign-in ends soon"), not the
+    import's "failed" one; the import step stays green while songs still arrive."""
+    from pipeline.alert_guides import CHECK_GUIDES
+    from pipeline.common import record_spotify_signin
+    from pipeline.data_health import check_spotify_signin
+
+    monkeypatch.setenv("ALERT_DETAILS_DIR", str(tmp_path))
+    record_spotify_signin(date(2027, 6, 12))
+
+    calm = check_spotify_signin(today=date(2027, 5, 1))
+    assert (calm.name, calm.status, calm.details) == ("spotify_signin_countdown", "pass", [])
+    soon = check_spotify_signin(today=date(2027, 6, 2))
+    assert soon.status == "fail" and "in 10 day(s), on 2027-06-12" in soon.summary
+    assert soon.details == [soon.summary]
+    assert "spotify_signin_countdown" in CHECK_GUIDES
+
+
+def test_an_unstamped_sign_in_is_said_but_opens_no_issue(monkeypatch, tmp_path) -> None:
+    from pipeline.common import record_spotify_signin
+    from pipeline.data_health import check_spotify_signin
+
+    monkeypatch.setenv("ALERT_DETAILS_DIR", str(tmp_path))
+    record_spotify_signin(None)
+    assert check_spotify_signin().status == "warn"

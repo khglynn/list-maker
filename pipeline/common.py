@@ -242,7 +242,8 @@ SPOTIFY_SIGNIN_LIFETIME_DAYS = 180
 SPOTIFY_SIGNIN_WARNING_DAYS = 21  # three weekly TAL runs (and six SOP runs) of notice
 SPOTIFY_AUTHORIZED_AT_KEY = "authorized_at"
 SPOTIFY_REAUTH_HOWTO = (
-    "sign in again on a computer that has list-maker's .env.local: "
+    "sign in again on a computer that has the Spotify keys (spotify-bulk-actions-mcp/.env) "
+    "and gh signed in: "
     "cd pipeline && ./venv/bin/python spotify_reauth.py "
     "(it opens Spotify, then updates the SPOTIFY_CACHE_JSON secret itself)"
 )
@@ -261,14 +262,15 @@ def _signin_expired(reason: str) -> SpotifySigninExpired:
 
 def spotify_auth_manager(cache_path: str | None = None, open_browser: bool | None = None):
     """The one SpotifyOAuth every script builds: same app, same scope, same cache."""
-    from spotipy.oauth2 import SpotifyOAuth
+    from spotipy.oauth2 import CacheFileHandler, SpotifyOAuth
 
     return SpotifyOAuth(
         client_id=os.getenv("SPOTIFY_CLIENT_ID"),
         client_secret=os.getenv("SPOTIFY_CLIENT_SECRET"),
         redirect_uri=os.getenv("SPOTIFY_REDIRECT_URI", "http://127.0.0.1:8080/callback"),
         scope=SPOTIFY_SCOPE,  # the shared-cache union — never a per-script scope
-        cache_path=os.path.expanduser(cache_path or DEFAULT_SPOTIFY_CACHE_PATH),
+        cache_handler=CacheFileHandler(
+            cache_path=os.path.expanduser(cache_path or DEFAULT_SPOTIFY_CACHE_PATH)),
         # Browser only in a real terminal; CI never reaches the interactive path
         # (ensure_spotify_token raises first).
         open_browser=sys.stdin.isatty() if open_browser is None else open_browser,
@@ -327,7 +329,7 @@ def spotify_signin_due(cache_path: str | None = None):
     """The date the cached sign-in runs out, or None when the cache doesn't say.
 
     None for a cache spotify_reauth.py didn't write (no SPOTIFY_AUTHORIZED_AT_KEY) and
-    for an unreadable one: the run's own token check is what speaks about those.
+    for an unreadable one.
     """
     import json
     from datetime import date, timedelta
@@ -340,16 +342,53 @@ def spotify_signin_due(cache_path: str | None = None):
         return None
 
 
-def spotify_signin_warning(cache_path: str | None = None, today=None) -> str | None:
-    """A sentence for the run's alert when the sign-in ends within the warning window."""
+# How the countdown crosses steps in pipeline.yml: the pipeline step reads the stamp
+# before its first token refresh drops it from the cache file (run_pipeline.main) and
+# leaves the date here; the feed_check step's data_health turns it into its own check,
+# with its own issue (data_health.check_spotify_signin).
+SPOTIFY_SIGNIN_RECORD = "spotify_signin.json"
+
+
+def spotify_signin_status(due, today=None) -> tuple[str, str]:
+    """(pass | warn | fail, one sentence) for a sign-in that runs out on `due`.
+
+    Counted in UTC, the way spotify_reauth.py stamps the sign-in: a local date would
+    shift the count by a day every evening in Central time.
+    """
+    from datetime import datetime, timezone
+
+    if due is None:
+        return "warn", ("The Spotify sign-in's date isn't known (the token wasn't saved by "
+                        f"spotify_reauth.py), so it can't be warned about early. Fix: {SPOTIFY_REAUTH_HOWTO}")
+    days_left = (due - (today or datetime.now(timezone.utc).date())).days
+    if days_left > SPOTIFY_SIGNIN_WARNING_DAYS:
+        return "pass", f"Spotify sign-in ends on {due.isoformat()} ({days_left} days left)."
+    when = f"in {days_left} day(s), on {due.isoformat()}" if days_left >= 0 else f"on {due.isoformat()}"
+    return "fail", (f"Spotify sign-in ends {when}; after that no songs reach the playlists. "
+                    f"Fix: {SPOTIFY_REAUTH_HOWTO}")
+
+
+def record_spotify_signin(due) -> bool:
+    """Leave the sign-in's end date for this run's feed_check step. False outside a workflow."""
+    import json
+
+    details_dir = os.getenv("ALERT_DETAILS_DIR")
+    if not details_dir:
+        return False
+    Path(details_dir).mkdir(parents=True, exist_ok=True)
+    (Path(details_dir) / SPOTIFY_SIGNIN_RECORD).write_text(
+        json.dumps({"due": due.isoformat() if due else None}), encoding="utf-8")
+    return True
+
+
+def recorded_spotify_signin():
+    """(found, due) as record_spotify_signin left them; (False, None) when nothing was left."""
+    import json
     from datetime import date
 
-    due = spotify_signin_due(cache_path)
-    if due is None:
-        return None
-    days_left = (due - (today or date.today())).days
-    if days_left > SPOTIFY_SIGNIN_WARNING_DAYS:
-        return None
-    when = f"in {days_left} day(s), on {due.isoformat()}" if days_left >= 0 else f"on {due.isoformat()}"
-    return (f"Spotify sign-in ends {when}; after that no songs reach the playlists. "
-            f"Fix: {SPOTIFY_REAUTH_HOWTO}")
+    details_dir = os.getenv("ALERT_DETAILS_DIR")
+    path = Path(details_dir) / SPOTIFY_SIGNIN_RECORD if details_dir else None
+    if not path or not path.exists():
+        return False, None
+    due = json.loads(path.read_text(encoding="utf-8")).get("due")
+    return True, date.fromisoformat(due) if due else None

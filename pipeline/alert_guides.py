@@ -105,6 +105,12 @@ CHECK_GUIDES: dict[str, Guide] = {
         "the show's next scheduled import; if the line says 'backstop', whether that workflow is still "
         "being dispatched at all.",
     ),
+    "spotify_signin_countdown": Guide(
+        "Spotify's sign-in ends soon",
+        "Spotify ends every sign-in 180 days after it was made; the playlists still update until then.",
+        "the date in the line, then run pipeline/spotify_reauth.py where the Spotify keys are "
+        "(spotify-bulk-actions-mcp/.env).",
+    ),
 }
 
 
@@ -142,7 +148,7 @@ STEP_GUIDES: dict[str, Guide] = {
     ),
     "music:pipeline": Guide(
         "The music import failed",
-        "the Spotify sign-in ended or ends soon (it lasts 180 days; run pipeline/spotify_reauth.py), "
+        "the Spotify sign-in ended (it lasts 180 days; run pipeline/spotify_reauth.py), "
         "the website scrape broke, or the site (and Firecrawl, its fallback) would not serve the page.",
         "the reason quoted above, else the first error line in the step's log.",
     ),

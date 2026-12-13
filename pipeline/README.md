@@ -254,9 +254,10 @@ Go to **Actions** → **Pipeline - Update Playlists** → **Run workflow** → p
 
 ### Signing in to Spotify again (every 6 months)
 
-Spotify ends a sign-in 180 days after it was made, and refreshing doesn't extend it. Every
-music run goes red three weeks before the end, saying so. Then, on a computer with this
-repo's `.env.local` (or spotify-bulk-actions-mcp's) and `gh` signed in:
+Spotify ends a sign-in 180 days after it was made, and refreshing doesn't extend it. Three
+weeks before the end, every music run's feed check fails `spotify_signin_countdown`, which
+opens its own issue ("Spotify's sign-in ends soon") while the playlists still update. Then,
+on a computer with the Spotify keys (`spotify-bulk-actions-mcp/.env`) and `gh` signed in:
 
 ```bash
 cd pipeline && ./venv/bin/python spotify_reauth.py          # browser on this computer

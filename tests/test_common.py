@@ -154,10 +154,15 @@ def test_spotify_has_one_builder_with_the_canonical_scope(monkeypatch) -> None:
     monkeypatch.setenv("SPOTIFY_CLIENT_SECRET", "secret")
     built = common.spotify_auth_manager("/tmp/x", open_browser=False)
     assert set(built.scope.split()) == set(common.SPOTIFY_SCOPE.split())
-    for path in Path("pipeline").rglob("*.py"):
-        if "venv" in path.parts or path.name == "common.py":
-            continue
-        assert "SpotifyOAuth(" not in path.read_text(), f"{path}: build through common.spotify_auth_manager"
+    # Anchored on the module, not the working directory: run from anywhere else, a
+    # relative Path("pipeline") reads nothing and the guard passes without looking.
+    pipeline_dir = Path(common.__file__).resolve().parent
+    scanned = [p for p in pipeline_dir.rglob("*.py")
+               if not any("venv" in part or part == "site-packages" for part in p.parts)]
+    assert {"spotify_match.py", "sync_playlist.py"} <= {p.name for p in scanned}
+    for path in scanned:
+        if path.name != "common.py":
+            assert "SpotifyOAuth(" not in path.read_text(), f"{path}: build through common.spotify_auth_manager"
 
 
 class _RefusedSignin(Exception):
@@ -213,28 +218,82 @@ def test_the_sign_in_runs_out_180_days_after_it_was_made(tmp_path) -> None:
     assert spotify_signin_due(_cache(tmp_path, authorized_at="2026-12-14T03:00:00+00:00")) == date(2027, 6, 12)
 
 
-def test_a_cache_without_a_sign_in_date_warns_nothing(tmp_path) -> None:
-    """The old-style cache (before spotify_reauth.py) and a missing file both say nothing:
-    the run's own token check speaks for those."""
+def test_a_cache_without_a_sign_in_date_has_no_end_date(tmp_path) -> None:
     from datetime import date
 
-    from pipeline.common import spotify_signin_due, spotify_signin_warning
+    from pipeline.common import spotify_signin_due, spotify_signin_status
 
     assert spotify_signin_due(_cache(tmp_path)) is None
     assert spotify_signin_due(str(tmp_path / "missing")) is None
-    assert spotify_signin_warning(_cache(tmp_path), today=date(2027, 6, 1)) is None
+    status, sentence = spotify_signin_status(None, today=date(2027, 6, 1))
+    assert status == "warn" and "spotify_reauth.py" in sentence  # said, but opens no issue
 
 
-def test_the_warning_starts_three_weeks_out_and_names_the_fix(tmp_path) -> None:
+def test_the_countdown_fails_three_weeks_out_and_names_the_fix() -> None:
     from datetime import date
 
-    from pipeline.common import spotify_signin_warning
+    from pipeline.common import spotify_signin_status
 
-    cache = _cache(tmp_path, authorized_at="2026-12-14T03:00:00+00:00")  # due 2027-06-12
-    assert spotify_signin_warning(cache, today=date(2027, 5, 21)) is None  # 22 days out
-    warning = spotify_signin_warning(cache, today=date(2027, 5, 22))  # 21 days out
-    assert "in 21 day(s), on 2027-06-12" in warning and "spotify_reauth.py" in warning
-    assert "ends on 2027-06-12" in spotify_signin_warning(cache, today=date(2027, 6, 20))
+    due = date(2027, 6, 12)
+    assert spotify_signin_status(due, today=date(2027, 5, 21)) == ("pass", "Spotify sign-in ends on 2027-06-12 (22 days left).")
+    status, sentence = spotify_signin_status(due, today=date(2027, 5, 22))  # 21 days out
+    assert status == "fail" and "in 21 day(s), on 2027-06-12" in sentence and "spotify_reauth.py" in sentence
+    assert "ends on 2027-06-12" in spotify_signin_status(due, today=date(2027, 6, 20))[1]
+
+
+def _frozen_clock(monkeypatch, utc_instant, local_date) -> None:
+    """Freeze "now": datetime.now() at a UTC instant, date.today() at that instant's
+    local date, as a computer in another time zone sees them."""
+    import datetime as dt
+
+    class FrozenDateTime(dt.datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return utc_instant if tz else utc_instant.replace(tzinfo=None)
+
+    class FrozenDate(dt.date):
+        @classmethod
+        def today(cls):
+            return local_date
+
+    monkeypatch.setattr(dt, "datetime", FrozenDateTime)
+    monkeypatch.setattr(dt, "date", FrozenDate)
+
+
+@pytest.mark.parametrize("utc_instant, local_date, tz", [
+    # 19:30 in Austin on Dec 13 is already Dec 14 in UTC (the review's case).
+    ((2026, 12, 14, 1, 30), (2026, 12, 13), "America/Chicago"),
+    # 07:00 in Tokyo on Dec 14 is still Dec 13 in UTC.
+    ((2026, 12, 13, 22, 0), (2026, 12, 14), "Asia/Tokyo"),
+])
+def test_the_countdown_counts_in_utc_like_the_stamp(monkeypatch, utc_instant, local_date, tz) -> None:
+    """Review of #98, round 1: the stamp is a UTC date, the count used the local date,
+    and a test failed on the Air every evening. The UTC date decides, whatever the zone."""
+    import datetime as dt
+
+    from pipeline.common import spotify_signin_status
+
+    instant = dt.datetime(*utc_instant, tzinfo=dt.timezone.utc)
+    monkeypatch.setenv("TZ", tz)
+    _frozen_clock(monkeypatch, instant, dt.date(*local_date))
+    due = dt.date(2026, 12, 24)
+    expected = (due - instant.date()).days
+    assert spotify_signin_status(due)[1].startswith(f"Spotify sign-in ends in {expected} day(s)")
+
+
+def test_the_end_date_crosses_steps_in_the_alert_folder(monkeypatch, tmp_path) -> None:
+    from datetime import date
+
+    from pipeline.common import record_spotify_signin, recorded_spotify_signin
+
+    monkeypatch.delenv("ALERT_DETAILS_DIR", raising=False)
+    assert record_spotify_signin(date(2027, 6, 12)) is False
+    assert recorded_spotify_signin() == (False, None)
+    monkeypatch.setenv("ALERT_DETAILS_DIR", str(tmp_path))
+    assert record_spotify_signin(date(2027, 6, 12)) is True
+    assert recorded_spotify_signin() == (True, date(2027, 6, 12))
+    record_spotify_signin(None)
+    assert recorded_spotify_signin() == (True, None)
 
 
 def test_alert_detail_is_the_step_s_own_file_and_nothing_outside_a_workflow(monkeypatch, tmp_path) -> None:
