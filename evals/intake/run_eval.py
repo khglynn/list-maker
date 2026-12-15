@@ -17,6 +17,10 @@ Texts are not in the repo (public; the posts are other people's copyright): the
 fixture holds a sha256 of what the judge saw, texts live in pipeline/_cache/intake-eval/
 (gitignored) and are re-scraped when missing. A page whose text changed since labeling
 is reported as drifted, not failed — a live edit upstream is not a judge regression.
+Likewise a page that is gone (404/410, web_page.PageGone) is reported as gone and left
+out of the scores: links rot, and that isn't the judge's fault. Only when more than
+GONE_LIMIT of the set is gone does it breach, since the set has then thinned enough to
+need relabeling. Any other read error still breaches: that's a broken reader.
 """
 
 from __future__ import annotations
@@ -37,10 +41,12 @@ sys.path.insert(0, str(REPO_ROOT))
 from evals.intake.metrics import agreement, by_source, check_floors, confusion, mismatches, recall_precision  # noqa: E402
 from pipeline.common import get_logger, load_environment, post_slack  # noqa: E402
 from pipeline.scrapers.intake import judge as J  # noqa: E402
+from pipeline.web_page import PageGone  # noqa: E402
 
 FIXTURE = Path(__file__).resolve().parent / "fixtures" / "labeled_candidates.json"
 TEXT_CACHE = REPO_ROOT / "pipeline" / "_cache" / "intake-eval"
 FLOORS = {"recall_save": 0.90, "precision_save": 0.70}
+GONE_LIMIT = 0.10  # share of the labeled set that may be dead links before the set needs relabeling
 log = get_logger("evals.intake")
 
 
@@ -90,12 +96,16 @@ def run(candidates: list[dict], decide: Callable[..., J.Decision], text_for: Cal
         workers: int = 4) -> dict:
     rows: list[dict] = []
     drifted: list[str] = []
+    gone: list[dict] = []
     failed: list[dict] = []
     with ThreadPoolExecutor(max_workers=workers) as pool:
         futures = {}
         for c in candidates:
             try:
                 text, drift = text_for(c)
+            except PageGone as exc:
+                gone.append({"id": c["id"], "title": c["title"], "error": str(exc)[:200]})
+                continue
             except Exception as exc:  # noqa: BLE001 — one unreachable page must not sink the run
                 failed.append({"id": c["id"], "title": c["title"], "error": str(exc)[:200]})
                 continue
@@ -114,19 +124,24 @@ def run(candidates: list[dict], decide: Callable[..., J.Decision], text_for: Cal
     report = {
         "ran_at": datetime.now(timezone.utc).isoformat(),
         "n_labeled": len(candidates), "n_scored": len(rows), "n_failed": len(failed), "n_drifted": len(drifted),
+        "n_gone": len(gone),
         "confusion": conf, **scores, "agreement": agreement(rows), "by_source": by_source(rows),
-        "mismatches": mismatches(rows), "failed": failed, "drifted": drifted, "rows": rows,
+        "mismatches": mismatches(rows), "failed": failed, "drifted": drifted, "gone": gone, "rows": rows,
         "prompt_version": rows[0]["prompt_version"] if rows else None,
         "models": sorted({r["judge_model"] for r in rows} | {r["checker_model"] for r in rows if r["checker_model"]}),
     }
     report["breaches"] = check_floors(scores, FLOORS)
     if failed:
         report["breaches"].append(f"{len(failed)} candidate(s) could not be judged")
+    if candidates and len(gone) / len(candidates) > GONE_LIMIT:
+        report["breaches"].append(f"{len(gone)} of {len(candidates)} labeled pages are gone (over {GONE_LIMIT:.0%}): "
+                                  "the set needs relabeling")
     return report
 
 
 def print_report(rep: dict) -> None:
-    print(f"\nintake eval — {rep['n_scored']}/{rep['n_labeled']} scored, {rep['n_failed']} failed, {rep['n_drifted']} drifted"
+    print(f"\nintake eval — {rep['n_scored']}/{rep['n_labeled']} scored, {rep['n_failed']} failed, {rep['n_gone']} gone, "
+          f"{rep['n_drifted']} drifted"
           f" · rubric {rep['prompt_version']} · models {', '.join(rep['models'])}")
     c = rep["confusion"]
     print(f"  recall(save)={rep['recall_save']}  precision(save)={rep['precision_save']}  "
@@ -140,6 +155,8 @@ def print_report(rep: dict) -> None:
         print("  mismatches (false negatives first):")
         for m in rep["mismatches"]:
             print(f"   - [{m['label']}→{m['verdict']} {m['confidence']}] {m['title'][:60]} — {m['reason'][:90]}")
+    for g in rep["gone"]:
+        print(f"  gone   {g['title'][:60]}: {g['error']}")
     for f in rep["failed"]:
         print(f"  FAILED {f['title'][:60]}: {f['error']}")
     print("  FLOORS:", "ok" if not rep["breaches"] else "; ".join(rep["breaches"]))

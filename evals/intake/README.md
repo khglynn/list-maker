@@ -24,7 +24,12 @@ stratified toward the rarer categories), 13 from Anthropic's news, 25 from the r
 Blog Pull Queue, 3 podcast-cited reports. Each row: metadata, the label, a one-line note,
 and a sha256 of the text the judge saw. **The texts are not in the repo** (they are other
 people's copyright): they live in `pipeline/_cache/intake-eval/` (gitignored) and re-scrape
-when missing; an upstream edit reports as *drifted*, never as a judge regression.
+when missing; an upstream edit reports as *drifted*, never as a judge regression. A page
+that is gone (404/410) reports as *gone* and is left out of the scores; it breaches only
+once more than 10% of the set is gone (`GONE_LIMIT`), the sign the set needs relabeling.
+Any other read failure breaches at once: that's a broken reader, not a dead link. (One row,
+`9da248c3d7`, was labeled on a Latent Space "Page not found" scrape; since the readers
+refuse 404s, it now always reports as gone, as does any not-found page in real intake.)
 
 `_meta.labeled_by` says whose labels these are. Five Opus reviewers labeled them against
 the rubric and Kevin's grounding (2026-09-02); Kevin reviewed all 75 on the correction page
