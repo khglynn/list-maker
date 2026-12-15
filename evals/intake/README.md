@@ -28,8 +28,10 @@ when missing; an upstream edit reports as *drifted*, never as a judge regression
 that is gone (404/410) reports as *gone* and is left out of the scores; it breaches only
 once more than 10% of the set is gone (`GONE_LIMIT`), the sign the set needs relabeling.
 Any other read failure breaches at once: that's a broken reader, not a dead link. (One row,
-`9da248c3d7`, was labeled on a Latent Space "Page not found" scrape; since the readers
-refuse 404s, it now always reports as gone, as does any not-found page in real intake.)
+`9da248c3d7`, was labeled on a Latent Space "Page not found" scrape. The readers now refuse
+404s, so wherever its text isn't cached (CI, a fresh clone) it reports as gone; a machine
+that still has the September cache scores it from there. Drop or replace it at the next
+deliberate re-freeze.)
 
 `_meta.labeled_by` says whose labels these are. Five Opus reviewers labeled them against
 the rubric and Kevin's grounding (2026-09-02); Kevin reviewed all 75 on the correction page
