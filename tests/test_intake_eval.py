@@ -62,6 +62,29 @@ def test_run_with_a_fake_judge_scores_and_flags_drift(tmp_path) -> None:
     assert rep["agreement"]["agreement_rate"] == 1.0 and rep["prompt_version"] == "v1"
 
 
+def test_a_gone_page_is_reported_not_breached_until_the_set_thins() -> None:
+    from pipeline.web_page import PageGone
+
+    def decide(**kw) -> J.Decision:
+        return J.decide(J.Verdict("save", 0.9, "because", "flash"), None, "v1")
+
+    def text_for(c):
+        if c["id"].startswith("dead"):
+            raise PageGone(f"HTTP 404 from {c['url']}")
+        return "t", False
+
+    live = [{"id": f"ok{i}", "url": f"u{i}", "source": "s", "title": f"T{i}", "label": "save", "text_sha256": "x"}
+            for i in range(10)]
+    dead = [{"id": "dead1", "url": "gone1", "source": "s", "title": "Dead", "label": "skip", "text_sha256": "x"}]
+    rep = E.run(live + dead, decide, text_for, workers=2)
+    assert rep["n_gone"] == 1 and rep["n_failed"] == 0 and rep["n_scored"] == 10
+    assert rep["breaches"] == []  # 1 of 11 is under the limit
+
+    dead2 = [{**dead[0], "id": "dead2", "url": "gone2"}]
+    rep2 = E.run(live + dead + dead2, decide, text_for, workers=2)
+    assert len(rep2["breaches"]) == 1 and "2 of 12 labeled pages are gone" in rep2["breaches"][0]
+
+
 def test_cached_text_scrapes_once_and_detects_drift(tmp_path) -> None:
     calls = []
     cand = {"id": "z9", "url": "https://x/z", "text_sha256": E.sha("hello")}
