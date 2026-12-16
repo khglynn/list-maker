@@ -26,14 +26,14 @@ Automated pipeline that extracts recommendations from podcasts and routes them t
 |--------------|-----------|-------------|
 | SOP | Switched On Pop | Website show notes |
 | TAL | This American Life | Website song credits |
-| AI Daily | AI Daily Brief | Taddy transcripts → LLM extraction |
+| AI Daily | AI Daily Brief | aidailybrief.ai transcript pages (Taddy until 2026-11-24) → LLM extraction |
 | PCHH | Pop Culture Happy Hour | NPR transcript pages (Taddy until 2026-11-24) → media extraction (Media DB) |
 
 ## Tech Stack
 
 - **Database:** Neon (Postgres) - source of truth
 - **APIs:** Spotify (spotipy, in `pipeline/spotify_match.py` and `sync_playlist.py`), Notion, Firecrawl (first reader for blog posts, fallback for TAL, SOP and Anthropic's indexes, which are read straight from the site; either way the other reader takes over when one can't: `pipeline/web_page.py`)
-- **Transcripts:** Taddy API (multi-show transcript import)
+- **Transcripts:** the publishers' own pages since 2026-11-24 (each show's `transcript_source` in `pipeline/show_config.py`). The Taddy code, keys and the lines below that still name it go at the Taddy teardown (`claude-plans/2026-11-23-off-taddy-plan.md`, Phase 4)
 - **Extraction:** gpt-4.1-mini (AI Daily entity extraction from transcripts), through OpenRouter when the step has `OPENROUTER_API_KEY`, else OpenAI direct (OpenAI closed that account 2026-11-14, appeal pending)
 
 ## Spotify MCP
@@ -133,7 +133,7 @@ Extracts app/tool/platform mentions from transcripts using LLM extraction.
 **Orchestrator:** `pipeline/run_new_episodes.py` — chains Taddy import → entity extraction → alias normalization → Notion sync → Spotify sync. Run with `--shows ai-daily-brief` or `--all`.
 
 **Required env vars** (in `.env.local`):
-- `DATABASE_URL` — Neon connection string (`common.py` also takes `NEON_DATABASE_URL`, the name CI uses)
+- `DATABASE_URL` — Neon connection string (`common.py` also takes `NEON_DATABASE_URL`, the repo secret's name; the workflows pass that secret in as `DATABASE_URL`)
 - `OPENROUTER_API_KEY` (or `OPENAI_API_KEY`) — for entity extraction
 - `NOTION_TOKEN` — for Notion sync
 - `TADDY_USER_ID` / `TADDY_API_KEY` — for Taddy transcript import
@@ -142,7 +142,7 @@ See `pipeline/scrapers/ai_daily/README.md` for full pipeline docs.
 
 ### Running Pipeline Scripts
 
-The pipeline uses a Python venv and two `.env.local` files (repo root and `pipeline/`) that don't use `export`. `run_new_episodes.py` and `import_transcripts.py` load `~/.env` and both files themselves (`load_environment()`). The music orchestrator, `run_pipeline.py`, loads only the root `.env.local`, `~/.env` and the Spotify MCP's `.env` at its old path (`load_env()`), never `pipeline/.env.local`. A few helper modules (`announce.py`, `feed_check.py`, the intake judge) load nothing. When in doubt, export both files first:
+The pipeline uses a Python venv and two `.env.local` files (repo root and `pipeline/`) that don't use `export`. `run_new_episodes.py` and `import_transcripts.py` load `~/.env` and both files themselves (`load_environment()`). The music orchestrator, `run_pipeline.py`, loads only the root `.env.local`, `~/.env` and the Spotify MCP's `.env` (`~/DevKev/personal/spotify-bulk-actions-mcp/.env`; `load_env()`), never `pipeline/.env.local`. A few helper modules (`announce.py`, `feed_check.py`, the intake judge) load nothing. When in doubt, export both files first:
 
 **Working command pattern** (works for any script):
 ```bash
