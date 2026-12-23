@@ -111,7 +111,6 @@ column on the Transcripts DB marks which episodes carry highlights.
 ## Known-deferred (documented, not silent)
 
 - Edited-post re-extraction: a refreshed text never re-extracts (the orchestrator skips episodes that already have mentions). Fix when it bites: content-hash gate.
-- Auto-ingest: shadow mode until `evals/intake` clears recall ≥ 0.9 / precision ≥ 0.7 (PR 3 flips `AUTO_INGEST`).
 - The Notion DB's legacy Status options (`candidate`, `pulled`, `pdf-report`) are kept until no row still uses one — removing a select option blanks it on every row that carries it.
-- Cross-URL duplicate posts (same content, two paths — e.g. the DALL·E 3 pair) aren't merged; check one, skip the other.
+- One post at two addresses (a site moved it, or serves it twice like the DALL·E 3 pair) is one episode when the show, the title and nearly all the text match (`import_blog.find_moved_post`); it takes the address saved last. If the site also changed the title, it still gets a second episode.
 - a16z + paid substacks: out of scope (paywalled).

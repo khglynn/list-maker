@@ -4,13 +4,15 @@
 -- moved its posts to /research/<slug>, and the 2026-12-14 intake stored the same post again under the
 -- new address (episode 15398), so the daily run has been red on duplicate_episodes_by_show_title_date
 -- since 12-15 (issue #101). import_blog.find_moved_post stops the next one; this merges the pair already
--- there, with the same steps as repair_duplicate_episodes.py:
+-- there, as repair_duplicate_episodes.py would, plus the live address:
 --   * mentions of an entity both copies mention are dropped from the second copy, the rest move over;
 --   * the second copy's extraction runs have expected_mentions lowered to match (or go, when empty);
 --   * the intake log's row points at the kept episode, which takes the live address.
 -- One statement, so all of it happens or none. It stops before changing anything if the rows aren't what
 -- this file expects, a re-run included. The second copy's page in the Notion Blog Posts list stays
--- behind: its id is printed (NOTICE) so it can go to Notion's trash. Undo: Neon's point-in-time restore.
+-- behind for Notion's trash. Its id is printed as a NOTICE, which some clients hide, so read it first:
+--   SELECT notion_transcript_page_id FROM episode_transcripts WHERE episode_id = 15398;
+-- Undo: Neon's point-in-time restore.
 -- Kevin's paste (DELETE), or Gabby's through the Neon connector on his yes.
 DO $$
 DECLARE

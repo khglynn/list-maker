@@ -171,7 +171,7 @@ def merge_mentions(cur, canonical_id: int, donor_id: int) -> None:
     mentions are the same mentions read again: they go. The rest move across. Each run that
     lost rows has its expected_mentions lowered to match (check_ai_run_completeness compares
     the two), and a run left with none goes too. Every entity involved is stamped so the next
-    Notion sync recounts it. Same steps as sql/015.
+    Notion sync recounts it.
     """
     cur.execute(
         "UPDATE ai_entities SET updated_at = NOW() "

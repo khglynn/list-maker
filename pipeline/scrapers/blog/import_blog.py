@@ -157,8 +157,9 @@ def pick_title(metadata: dict, url: str) -> str:
     return fallback or url
 
 
-# Two reads of one post share nearly all their words (site chrome and small edits differ);
-# two different posts, even by one author, share far fewer.
+# The share of words two reads of one post must have in common. Measured 2026-12-23 on the post
+# below: its October copy against the live page 0.95, with all the site's menus left in 0.95;
+# different Anthropic posts against each other, 0.29 at most.
 SAME_TEXT_OVERLAP = 0.8
 
 
