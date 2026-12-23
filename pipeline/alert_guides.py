@@ -36,7 +36,8 @@ CHECK_GUIDES: dict[str, Guide] = {
     ),
     "duplicate_episodes_by_show_title_date": Guide(
         "The same episode is stored twice",
-        "an importer's duplicate check missed, usually after a link format or date changed.",
+        "an importer's duplicate check missed, usually after a link format or date changed (a blog post "
+        "that only moved address is recognised by its title and text).",
         "the ids it lists; pipeline/repair_duplicate_episodes.py merges them.",
     ),
     "transcript_coverage_by_show": Guide(

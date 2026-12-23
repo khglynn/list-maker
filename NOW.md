@@ -1,11 +1,15 @@
 # NOW — list-maker
 
-**Last updated:** 2026-12-13 · **Mode:** live (routine cron-driven operation since 2026-06-07; hardening on top)
+**Last updated:** 2026-12-23 · **Mode:** live (routine cron-driven operation since 2026-06-07; hardening on top)
 
-## 2026-12-13: Spotify's sign-in ran out; the music runs wait on one sign-in
+## 2026-12-23: one post stored twice, and an eval that failed on one unread page
+- **Daily run, red since 12-15 (issue #101):** Anthropic moved its posts to `/research/<slug>`, so a post saved 10-19 (episode 12155) was stored again on 12-14 under its new address (15398). `import_blog.find_moved_post` now recognises a moved post (same show, same title, nearly the same text) and gives the first episode the new address. **Still waiting:** `sql/015`, which merges the stored pair; the daily run stays red until it runs.
+- **Monday eval, red 12-21:** Firecrawl rate-limited one page of 75 and its site refused a plain request. The reader now waits out a 429 (5 s, then 10 s), and the eval leaves an unreadable page out of the scores, as it does a dead link, failing only when over 10% of the set is missing. Next proof: the Monday 12-28 run.
+
+## 2026-12-13: Spotify's sign-in ran out (signed in again 12-20)
 - **What broke:** since 2026-07-20 Spotify ends every sign-in 180 days after it was made, and refreshing doesn't extend it ([Spotify, 2026-06-18](https://developer.spotify.com/blog/2026-06-18-refresh-token-expiration)). Ours dated from the 2026-06-11 re-auth, so from 12-09 every SOP and TAL run failed with `invalid_grant` (issues #94 and #96, "The music import failed"). TAL's 12-07 red was the Firecrawl outage, fixed by #95.
 - **The fix (Gabby's worker, branch `gabby/fix-pipe-list-maker-2`):** `pipeline/spotify_reauth.py` does the sign-in, stamps its date into the token cache, updates the `SPOTIFY_CACHE_JSON` secret and starts both music runs. Three weeks before the next end, every music run's feed check fails its own `spotify_signin_countdown` check (its own issue; the import stays green), and a failed music step now puts its reason into its issue and Slack line (`common.alert_detail`). One Spotify builder (`common.get_spotify_client`) replaces the two copies.
-- **Next step:** Kevin (or a session on his Mac) runs `spotify_reauth.py`; the two runs it starts should close #94 and #96. The Monday 12-14 eval checks #95's fix for the intake eval.
+- **Done 2026-12-20:** signed in again; both music runs passed and their issues closed themselves.
 
 ## 2026-12-09: pages read straight from the sites; Firecrawl only as the other reader
 - **What broke:** Kevin's Firecrawl account (8,000 credits a month, shared with his other tools) ran out on Dec 5-6 and refills Dec 19. Every Firecrawl call answered 402, so TAL's songs (issue #94), SOP's songs, the Monday intake and its eval all failed. The intake also marked every new post that week a dead link, for good.

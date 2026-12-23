@@ -174,6 +174,32 @@ def test_read_firecrawl_turns_402_into_unreadable_not_gone(monkeypatch) -> None:
         web_page.read_firecrawl("https://x/p", "fc")
 
 
+def _rate_limited(monkeypatch, refusals: int) -> list[float]:
+    answers = [429] * refusals + [200]
+    waits: list[float] = []
+
+    def post(*a, **k):
+        return httpx.Response(answers.pop(0), json={"data": {"markdown": "the post"}},
+                              request=httpx.Request("POST", web_page.FIRECRAWL_SCRAPE_URL))
+
+    monkeypatch.setattr(web_page.httpx, "post", post)
+    monkeypatch.setattr(web_page.time, "sleep", waits.append)
+    return waits
+
+
+def test_read_firecrawl_waits_out_a_rate_limit(monkeypatch) -> None:
+    waits = _rate_limited(monkeypatch, refusals=2)
+    assert web_page.read_firecrawl("https://x/p", "fc").markdown == "the post"
+    assert waits == [5, 10]
+
+
+def test_read_firecrawl_gives_up_when_the_rate_limit_lasts(monkeypatch) -> None:
+    waits = _rate_limited(monkeypatch, refusals=3)
+    with pytest.raises(PageUnreadable, match="HTTP 429"):
+        web_page.read_firecrawl("https://x/p", "fc")
+    assert waits == [5, 10]
+
+
 def test_read_firecrawl_without_a_key_is_unreadable_not_a_crash() -> None:
     with pytest.raises(PageUnreadable, match="no FIRECRAWL_API_KEY"):
         web_page.read_firecrawl("https://x/p", None)

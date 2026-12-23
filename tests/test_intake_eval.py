@@ -62,8 +62,8 @@ def test_run_with_a_fake_judge_scores_and_flags_drift(tmp_path) -> None:
     assert rep["agreement"]["agreement_rate"] == 1.0 and rep["prompt_version"] == "v1"
 
 
-def test_a_gone_page_is_reported_not_breached_until_the_set_thins() -> None:
-    from pipeline.web_page import PageGone
+def test_a_page_nobody_could_read_is_reported_not_breached_until_the_set_thins() -> None:
+    from pipeline.web_page import PageGone, PageUnreadable
 
     def decide(**kw) -> J.Decision:
         return J.decide(J.Verdict("save", 0.9, "because", "flash"), None, "v1")
@@ -71,6 +71,9 @@ def test_a_gone_page_is_reported_not_breached_until_the_set_thins() -> None:
     def text_for(c):
         if c["id"].startswith("dead"):
             raise PageGone(f"HTTP 404 from {c['url']}")
+        if c["id"].startswith("refused"):
+            # 2026-12-21: one page of 75, rate-limited by Firecrawl and refused by its site.
+            raise PageUnreadable("firecrawl: HTTP 429; direct: HTTP 403")
         return "t", False
 
     live = [{"id": f"ok{i}", "url": f"u{i}", "source": "s", "title": f"T{i}", "label": "save", "text_sha256": "x"}
@@ -82,7 +85,14 @@ def test_a_gone_page_is_reported_not_breached_until_the_set_thins() -> None:
 
     dead2 = [{**dead[0], "id": "dead2", "url": "gone2"}]
     rep2 = E.run(live + dead + dead2, decide, text_for, workers=2)
-    assert len(rep2["breaches"]) == 1 and "2 of 12 labeled pages are gone" in rep2["breaches"][0]
+    assert len(rep2["breaches"]) == 1 and "2 gone and 0 unreadable of 12" in rep2["breaches"][0]
+    assert "relabeling" in rep2["breaches"][0]
+
+    refused = [{**dead[0], "id": f"refused{i}", "url": f"r{i}"} for i in range(2)]
+    rep3 = E.run(live + refused[:1], decide, text_for, workers=2)
+    assert rep3["n_unread"] == 1 and rep3["n_failed"] == 0 and rep3["breaches"] == []
+    rep4 = E.run(live + refused, decide, text_for, workers=2)
+    assert len(rep4["breaches"]) == 1 and "readers are failing" in rep4["breaches"][0]
 
 
 def test_cached_text_scrapes_once_and_detects_drift(tmp_path) -> None:

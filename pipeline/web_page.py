@@ -26,6 +26,7 @@ failing must never be mistaken for. Anything else that stops both readers raises
 from __future__ import annotations
 
 import re
+import time
 from dataclasses import dataclass, field
 from typing import Optional
 from urllib.parse import urljoin
@@ -39,6 +40,10 @@ FIRECRAWL_SCRAPE_URL = "https://api.firecrawl.dev/v1/scrape"
 BROWSER_UA = ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
               "(KHTML, like Gecko) Chrome/131.0 Safari/537.36")
 GONE_STATUSES = (404, 410)
+# Seconds to wait before asking Firecrawl again after a 429. Its limit is shared by whatever
+# runs at once (on Mondays the intake and its eval start in the same minute). Short on purpose:
+# the eval reads 75 pages in a row inside a 25-minute step.
+RATE_LIMIT_WAITS = (5, 10)
 # Firecrawl's metadata names for the meta tags downstream code reads, so a page read
 # straight from the site carries the same keys (pick_title, parse_publish_date, upsert_post).
 _FIRECRAWL_ALIASES = {
@@ -123,16 +128,20 @@ def read_firecrawl(url: str, api_key: Optional[str], *, timeout: float = 60.0,
         raise PageUnreadable("firecrawl: no FIRECRAWL_API_KEY")
     formats = ["markdown", "rawHtml"] if want_html else ["markdown"]
     try:
-        resp = httpx.post(
-            FIRECRAWL_SCRAPE_URL,
-            json={"url": url, "formats": formats, "onlyMainContent": True},
-            headers={"Authorization": f"Bearer {api_key}"},
-            timeout=timeout,
-        )
+        for wait in (*RATE_LIMIT_WAITS, None):
+            resp = httpx.post(
+                FIRECRAWL_SCRAPE_URL,
+                json={"url": url, "formats": formats, "onlyMainContent": True},
+                headers={"Authorization": f"Bearer {api_key}"},
+                timeout=timeout,
+            )
+            if resp.status_code != 429 or wait is None:
+                break
+            time.sleep(wait)
         resp.raise_for_status()
     except httpx.HTTPStatusError as exc:
-        # 402 = the account is out of credits, 429 = rate limit: Firecrawl's state,
-        # never the page's.
+        # 402 = the account is out of credits, 429 = still rate-limited after the waits:
+        # Firecrawl's state, never the page's.
         raise PageUnreadable(f"firecrawl: HTTP {exc.response.status_code}") from exc
     except httpx.HTTPError as exc:
         raise PageUnreadable(f"firecrawl: {type(exc).__name__}: {exc}") from exc
