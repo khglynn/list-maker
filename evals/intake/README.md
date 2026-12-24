@@ -25,9 +25,10 @@ Blog Pull Queue, 3 podcast-cited reports. Each row: metadata, the label, a one-l
 and a sha256 of the text the judge saw. **The texts are not in the repo** (they are other
 people's copyright): they live in `pipeline/_cache/intake-eval/` (gitignored) and re-scrape
 when missing; an upstream edit reports as *drifted*, never as a judge regression. A page
-that is gone (404/410) reports as *gone* and is left out of the scores; it breaches only
-once more than 10% of the set is gone (`GONE_LIMIT`), the sign the set needs relabeling.
-Any other read failure breaches at once: that's a broken reader, not a dead link. (One row,
+that is gone (404/410) reports as *gone*, one that refused both readers this week as
+*unreadable*; both are left out of the scores. The run breaches only once more than 10% of
+the set is missing (`MISSING_LIMIT`): the set needs relabeling, or the readers are down.
+Any other error breaches at once. (One row,
 `9da248c3d7`, was labeled on a Latent Space "Page not found" scrape. The readers now refuse
 404s, so wherever its text isn't cached (CI, a fresh clone) it reports as gone; a machine
 that still has the September cache scores it from there. Drop or replace it at the next

@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import os
 import sys
+from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -163,6 +164,56 @@ def duplicate_groups(conn) -> list[list[dict[str, Any]]]:
     return list(groups.values())
 
 
+def merge_mentions(cur, canonical_id: int, donor_id: int) -> None:
+    """Fold the donor's mentions into the canonical episode without counting any twice.
+
+    When both rows were extracted, the donor's mentions of an entity the canonical already
+    mentions are the same mentions read again: they go. The rest move across. Each run that
+    lost rows has its expected_mentions lowered to match (check_ai_run_completeness compares
+    the two), and a run left with none goes too. Every entity involved is stamped so the next
+    Notion sync recounts it.
+    """
+    cur.execute(
+        "UPDATE ai_entities SET updated_at = NOW() "
+        "WHERE id IN (SELECT entity_id FROM ai_mentions WHERE episode_id = %s);",
+        (donor_id,),
+    )
+    cur.execute(
+        """
+        DELETE FROM ai_mentions d
+        WHERE d.episode_id = %s
+          AND EXISTS (SELECT 1 FROM ai_mentions c
+                      WHERE c.episode_id = %s AND c.entity_id = d.entity_id)
+        RETURNING d.run_id;
+        """,
+        (donor_id, canonical_id),
+    )
+    removed = Counter(row["run_id"] for row in cur.fetchall())
+    for run_id, count in removed.items():
+        cur.execute(
+            """
+            UPDATE ai_runs
+            SET parameters = jsonb_set(parameters, '{expected_mentions}',
+                  to_jsonb((parameters->>'expected_mentions')::int - %s))
+            WHERE id = %s AND jsonb_typeof(parameters->'expected_mentions') = 'number';
+            """,
+            (count, run_id),
+        )
+        cur.execute(
+            "DELETE FROM ai_runs r WHERE r.id = %s "
+            "AND NOT EXISTS (SELECT 1 FROM ai_mentions m WHERE m.run_id = r.id);",
+            (run_id,),
+        )
+    cur.execute(
+        """
+        UPDATE ai_mentions SET episode_id = %s,
+            transcript_id = (SELECT id FROM episode_transcripts WHERE episode_id = %s)
+        WHERE episode_id = %s;
+        """,
+        (canonical_id, canonical_id, donor_id),
+    )
+
+
 def merge_donor(conn, canonical_id: int, donor_id: int) -> None:
     with conn.cursor() as cur:
         cur.execute(
@@ -218,7 +269,11 @@ def merge_donor(conn, canonical_id: int, donor_id: int) -> None:
         elif donor_transcript and canonical_transcript:
             cur.execute("DELETE FROM episode_transcripts WHERE episode_id = %s;", (donor_id,))
 
-        cur.execute("UPDATE ai_mentions SET episode_id = %s WHERE episode_id = %s;", (canonical_id, donor_id))
+        merge_mentions(cur, canonical_id, donor_id)
+        cur.execute(
+            "UPDATE intake_candidates SET episode_id = %s, updated_at = NOW() WHERE episode_id = %s;",
+            (canonical_id, donor_id),
+        )
         cur.execute("DELETE FROM episodes WHERE id = %s;", (donor_id,))
 
 

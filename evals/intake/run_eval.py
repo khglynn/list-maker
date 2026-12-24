@@ -17,10 +17,11 @@ Texts are not in the repo (public; the posts are other people's copyright): the
 fixture holds a sha256 of what the judge saw, texts live in pipeline/_cache/intake-eval/
 (gitignored) and are re-scraped when missing. A page whose text changed since labeling
 is reported as drifted, not failed — a live edit upstream is not a judge regression.
-Likewise a page that is gone (404/410, web_page.PageGone) is reported as gone and left
-out of the scores: links rot, and that isn't the judge's fault. Only when more than
-GONE_LIMIT of the set is gone does it breach, since the set has then thinned enough to
-need relabeling. Any other read error still breaches: that's a broken reader.
+Likewise a page nobody could read this week is reported and left out of the scores,
+whether it is gone (404/410, web_page.PageGone) or refused both readers
+(web_page.PageUnreadable): neither is the judge's fault. Only when more than
+MISSING_LIMIT of the set is missing does it breach: the links have rotted enough to need
+relabeling, or the readers are down. Any other error breaches at once.
 """
 
 from __future__ import annotations
@@ -41,12 +42,12 @@ sys.path.insert(0, str(REPO_ROOT))
 from evals.intake.metrics import agreement, by_source, check_floors, confusion, mismatches, recall_precision  # noqa: E402
 from pipeline.common import get_logger, load_environment, post_slack  # noqa: E402
 from pipeline.scrapers.intake import judge as J  # noqa: E402
-from pipeline.web_page import PageGone  # noqa: E402
+from pipeline.web_page import PageGone, PageUnreadable  # noqa: E402
 
 FIXTURE = Path(__file__).resolve().parent / "fixtures" / "labeled_candidates.json"
 TEXT_CACHE = REPO_ROOT / "pipeline" / "_cache" / "intake-eval"
 FLOORS = {"recall_save": 0.90, "precision_save": 0.70}
-GONE_LIMIT = 0.10  # share of the labeled set that may be dead links before the set needs relabeling
+MISSING_LIMIT = 0.10  # share of the labeled set that may go unread (gone or refused) in one run
 log = get_logger("evals.intake")
 
 
@@ -97,16 +98,18 @@ def run(candidates: list[dict], decide: Callable[..., J.Decision], text_for: Cal
     rows: list[dict] = []
     drifted: list[str] = []
     gone: list[dict] = []
+    unread: list[dict] = []
     failed: list[dict] = []
     with ThreadPoolExecutor(max_workers=workers) as pool:
         futures = {}
         for c in candidates:
             try:
                 text, drift = text_for(c)
-            except PageGone as exc:
-                gone.append({"id": c["id"], "title": c["title"], "error": str(exc)[:200]})
+            except (PageGone, PageUnreadable) as exc:
+                missing = gone if isinstance(exc, PageGone) else unread
+                missing.append({"id": c["id"], "title": c["title"], "error": str(exc)[:200]})
                 continue
-            except Exception as exc:  # noqa: BLE001 — one unreachable page must not sink the run
+            except Exception as exc:  # noqa: BLE001 — finish the run, then report the breach
                 failed.append({"id": c["id"], "title": c["title"], "error": str(exc)[:200]})
                 continue
             if drift:
@@ -124,23 +127,26 @@ def run(candidates: list[dict], decide: Callable[..., J.Decision], text_for: Cal
     report = {
         "ran_at": datetime.now(timezone.utc).isoformat(),
         "n_labeled": len(candidates), "n_scored": len(rows), "n_failed": len(failed), "n_drifted": len(drifted),
-        "n_gone": len(gone),
+        "n_gone": len(gone), "n_unread": len(unread),
         "confusion": conf, **scores, "agreement": agreement(rows), "by_source": by_source(rows),
-        "mismatches": mismatches(rows), "failed": failed, "drifted": drifted, "gone": gone, "rows": rows,
+        "mismatches": mismatches(rows), "failed": failed, "drifted": drifted, "gone": gone, "unread": unread, "rows": rows,
         "prompt_version": rows[0]["prompt_version"] if rows else None,
         "models": sorted({r["judge_model"] for r in rows} | {r["checker_model"] for r in rows if r["checker_model"]}),
     }
     report["breaches"] = check_floors(scores, FLOORS)
     if failed:
         report["breaches"].append(f"{len(failed)} candidate(s) could not be judged")
-    if candidates and len(gone) / len(candidates) > GONE_LIMIT:
-        report["breaches"].append(f"{len(gone)} of {len(candidates)} labeled pages are gone (over {GONE_LIMIT:.0%}): "
-                                  "the set needs relabeling")
+    if candidates and (len(gone) + len(unread)) / len(candidates) > MISSING_LIMIT:
+        report["breaches"].append(
+            f"{len(gone)} gone and {len(unread)} unreadable of {len(candidates)} labeled pages "
+            f"(over {MISSING_LIMIT:.0%}): " + ("the set needs relabeling" if len(gone) > len(unread)
+                                              else "the page readers are failing"))
     return report
 
 
 def print_report(rep: dict) -> None:
     print(f"\nintake eval — {rep['n_scored']}/{rep['n_labeled']} scored, {rep['n_failed']} failed, {rep['n_gone']} gone, "
+          f"{rep['n_unread']} unreadable, "
           f"{rep['n_drifted']} drifted"
           f" · rubric {rep['prompt_version']} · models {', '.join(rep['models'])}")
     c = rep["confusion"]
@@ -157,6 +163,8 @@ def print_report(rep: dict) -> None:
             print(f"   - [{m['label']}→{m['verdict']} {m['confidence']}] {m['title'][:60]} — {m['reason'][:90]}")
     for g in rep["gone"]:
         print(f"  gone   {g['title'][:60]}: {g['error']}")
+    for u in rep["unread"]:
+        print(f"  unread {u['title'][:60]}: {u['error']}")
     for f in rep["failed"]:
         print(f"  FAILED {f['title'][:60]}: {f['error']}")
     print("  FLOORS:", "ok" if not rep["breaches"] else "; ".join(rep["breaches"]))

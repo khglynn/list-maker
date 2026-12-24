@@ -39,9 +39,10 @@ log = get_logger("pipeline.import_blog")
 def canonicalize_url(url: str) -> str:
     """Normalize a post URL into the episodes.url dedup key.
 
-    episodes.url is UNIQUE and the only dedup gate — http/https, trailing-slash,
+    episodes.url is UNIQUE and the first dedup gate — http/https, trailing-slash,
     and utm-tagged variants of the same post would otherwise create duplicate
-    episodes and double-extract.
+    episodes and double-extract. A post whose site moved it to a new address gets past
+    this one; find_moved_post catches that.
     """
     url = (url or "").strip()
     scheme, netloc, path, query, _fragment = urlsplit(url)
@@ -156,12 +157,54 @@ def pick_title(metadata: dict, url: str) -> str:
     return fallback or url
 
 
+# The share of words two reads of one post must have in common. Measured 2026-12-23 on the post
+# below: its October copy against the live page 0.95, with all the site's menus left in 0.95;
+# different Anthropic posts against each other, 0.29 at most.
+SAME_TEXT_OVERLAP = 0.8
+
+
+def is_same_text(a: str, b: str) -> bool:
+    """True when two reads hold the same post: the words they share over all their words."""
+    words_a, words_b = (set(re.findall(r"\w+", (t or "").lower())) for t in (a, b))
+    if not words_a or not words_b:
+        return False
+    return len(words_a & words_b) / len(words_a | words_b) >= SAME_TEXT_OVERLAP
+
+
+def find_moved_post(cur, show_id: int, url: str, title: str, markdown: str) -> Optional[int]:
+    """The episode already holding this post under another address, or None.
+
+    By autumn 2026 Anthropic had moved its posts to /research/<slug>, so a post saved in
+    October came back on 2026-12-14 at its new address and was stored and extracted a second
+    time; the daily run was red on it from 12-15 (issue #101). Same show, same title and
+    nearly the same text is the same post. The title alone is not enough: three different
+    essays were once stored under one title (see pick_title).
+    """
+    cur.execute(
+        """
+        SELECT e.id, t.transcript_text
+        FROM episodes e
+        JOIN episode_transcripts t ON t.episode_id = e.id
+        WHERE e.show_id = %s
+          AND LOWER(BTRIM(e.title)) = LOWER(BTRIM(%s))
+          AND NOT EXISTS (SELECT 1 FROM episodes known WHERE known.url = %s)
+        ORDER BY e.id
+        """,
+        (show_id, title, url),
+    )
+    for row in cur.fetchall():
+        if is_same_text(row["transcript_text"], markdown):
+            return row["id"]
+    return None
+
+
 def upsert_post(conn, show_id: int, url: str, title: str, publish_date: date,
                 markdown: str, metadata: dict) -> tuple[int, bool]:
     """Insert/refresh the episode + full-text rows. Returns (episode_id, created).
 
     Re-ingesting the same canonical URL refreshes title/text instead of duplicating
-    (ON CONFLICT (url) / ON CONFLICT (episode_id)). NOTE: a refreshed text does NOT
+    (ON CONFLICT (url) / ON CONFLICT (episode_id)), and a post that moved keeps its
+    episode, which takes the new address (find_moved_post). NOTE: a refreshed text does NOT
     re-extract mentions — find_unextracted_episodes skips episodes that already
     have mentions. Documented limitation until a content-hash re-extract gate exists.
     """
@@ -171,18 +214,24 @@ def upsert_post(conn, show_id: int, url: str, title: str, publish_date: date,
         "og_description": metadata.get("ogDescription") or metadata.get("description") or "",
     })
     with conn.cursor() as cur:
-        cur.execute(
-            """
-            INSERT INTO episodes (show_id, title, url, publish_date, scraped_at, raw_content)
-            VALUES (%s, %s, %s, %s, now(), %s)
-            ON CONFLICT (url) DO UPDATE
-              SET title = EXCLUDED.title, publish_date = EXCLUDED.publish_date
-            RETURNING id, (xmax = 0) AS created
-            """,
-            (show_id, title, url, publish_date, raw_content),
-        )
-        row = cur.fetchone()
-        episode_id, created = row["id"], row["created"]
+        moved_id = find_moved_post(cur, show_id, url, title, markdown)
+        if moved_id is not None:
+            cur.execute("UPDATE episodes SET url = %s WHERE id = %s", (url, moved_id))
+            episode_id, created = moved_id, False
+            log.info("ep %s moved: its address is now %s", moved_id, url)
+        else:
+            cur.execute(
+                """
+                INSERT INTO episodes (show_id, title, url, publish_date, scraped_at, raw_content)
+                VALUES (%s, %s, %s, %s, now(), %s)
+                ON CONFLICT (url) DO UPDATE
+                  SET title = EXCLUDED.title, publish_date = EXCLUDED.publish_date
+                RETURNING id, (xmax = 0) AS created
+                """,
+                (show_id, title, url, publish_date, raw_content),
+            )
+            row = cur.fetchone()
+            episode_id, created = row["id"], row["created"]
         cur.execute(
             """
             INSERT INTO episode_transcripts (episode_id, source_type, source_url, transcript_text)

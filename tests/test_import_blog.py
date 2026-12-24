@@ -10,6 +10,7 @@ from pipeline.scrapers.blog.import_blog import (
     canonicalize_url,
     parse_publish_date,
     pick_title,
+    upsert_post,
 )
 
 
@@ -100,3 +101,60 @@ def test_is_probable_post_url() -> None:
     assert is_probable_post_url("https://eig.org/ai-and-jobs-the-final-word")
     assert not is_probable_post_url("https://www.platformer.news")
     assert not is_probable_post_url("https://openai.com/news")
+
+
+# ── a post that moved address (issue #101) ──────────────────────────────────
+
+class _Conn:
+    """Answers upsert_post's three questions: posts with this title, the insert, the rest."""
+
+    def __init__(self, same_title: list[dict]) -> None:
+        self.same_title, self.sql, self._rows = same_title, [], []
+
+    def cursor(self):
+        return self
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc) -> None:
+        pass
+
+    def commit(self) -> None:
+        pass
+
+    def execute(self, sql, params=()) -> None:
+        self.sql.append((" ".join(sql.split()), params))
+        if "FROM episodes e JOIN episode_transcripts" in self.sql[-1][0]:
+            self._rows = self.same_title
+        elif "INSERT INTO episodes" in sql:
+            self._rows = [{"id": 99, "created": True}]
+
+    def fetchall(self):
+        return self._rows
+
+    def fetchone(self):
+        return self._rows[0]
+
+
+POST = " ".join(f"word{i}" for i in range(400))
+NEW_URL = "https://anthropic.com/research/redesigning-source-control"
+
+
+def _upsert(conn) -> tuple[int, bool]:
+    return upsert_post(conn, 7, NEW_URL, "Redesigning source control at Anthropic",
+                       date(2026, 10, 13), POST + " a new footer", {})
+
+
+def test_a_post_that_moved_keeps_its_episode_and_takes_the_new_address() -> None:
+    conn = _Conn([{"id": 12, "transcript_text": POST}])
+    assert _upsert(conn) == (12, False)
+    assert ("UPDATE episodes SET url = %s WHERE id = %s", (NEW_URL, 12)) in conn.sql
+    assert not any("INSERT INTO episodes" in sql for sql, _ in conn.sql)
+
+
+def test_a_different_post_with_the_same_title_gets_its_own_episode() -> None:
+    other = " ".join(f"word{i}" for i in range(250, 700))
+    conn = _Conn([{"id": 12, "transcript_text": other}, {"id": 13, "transcript_text": None}])
+    assert _upsert(conn) == (99, True)
+    assert not any(sql.startswith("UPDATE episodes") for sql, _ in conn.sql)
