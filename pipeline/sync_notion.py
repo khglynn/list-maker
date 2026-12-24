@@ -115,6 +115,9 @@ def build_notion_properties(entity: dict) -> dict:
         props["First seen as ad"] = {
             "date": {"start": str(attributes["first_seen_as_ad"])}
         }
+    elif entity.get("notion_page_id"):
+        # Clear it on a page that has one: an ad tag can turn out wrong and come off.
+        props["First seen as ad"] = {"date": None}
 
     if entity.get("first_date"):
         props["First Mentioned"] = {"date": {"start": str(entity["first_date"])}}
