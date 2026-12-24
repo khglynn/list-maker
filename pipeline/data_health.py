@@ -1723,7 +1723,7 @@ SPONSOR_SHARE_MIN_MENTIONS = 20
 SPONSOR_SHARE_SHOWS = {
     slug
     for slug, cfg in SHOWS.items()
-    if cfg.medium == "podcast"
+    if cfg.has_ad_reads
     and cfg.extraction_type in {"entity_extraction", "media_extraction"}
     and slug not in ended_show_slugs()
 }

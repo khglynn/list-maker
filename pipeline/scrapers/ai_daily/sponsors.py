@@ -667,6 +667,11 @@ def _containing_window(
 # The verdict
 # ---------------------------------------------------------------------------
 
+# Editorial: no evidence of an ad. Also the only verdict a source with no ad reads gets
+# (show_config.ShowConfig.has_ad_reads); callers use it there instead of classifying.
+NOT_AN_AD = SponsorVerdict(False, None, None)
+
+
 def classify_sponsor(
     mention: dict[str, Any],
     roster: Sequence[Sponsor],
@@ -731,7 +736,7 @@ def classify_sponsor(
     if mention.get("is_editorial") is False:
         return SponsorVerdict(True, "model", None)
 
-    return SponsorVerdict(False, None, None)
+    return NOT_AN_AD
 
 
 def apply_sponsor_verdict(mention: dict[str, Any], verdict: SponsorVerdict) -> dict[str, Any]:

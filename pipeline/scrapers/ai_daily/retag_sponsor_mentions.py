@@ -8,9 +8,10 @@ can prove (retag_sponsor_mentions.py --dry-run, 2026-09-02), 73 of Blitzy's 77 m
 tag ads as they arrive; this script is the one-time pass over the backlog, and the only
 way to run the same detector over history that runs over new episodes.
 
-WHAT IT CHANGES. Only two columns, only in one direction:
+WHAT IT CHANGES. Only two columns:
     is_editorial  true  -> false
     sponsor_source NULL -> 'roster' | 'phrase' | 'model'
+and the reverse for a row the current rules no longer call an ad.
 No row is deleted, no mention is re-worded, no entity is merged. A mention already
 tagged is left alone unless its verdict changed (the detector is deterministic, so that
 only happens after a detector change — which is exactly when you want to see the diff).
@@ -46,6 +47,7 @@ from show_config import SHOWS  # noqa: E402
 
 try:  # same dual-entry-point dance as extract_entities.py
     from .sponsors import (
+        NOT_AN_AD,
         classify_sponsor,
         normalize_text_for_matching,
         roster_from_raw_content,
@@ -54,6 +56,7 @@ try:  # same dual-entry-point dance as extract_entities.py
 except ImportError:  # pragma: no cover - direct script execution
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     from sponsors import (  # type: ignore[no-redef]
+        NOT_AN_AD,
         classify_sponsor,
         normalize_text_for_matching,
         roster_from_raw_content,
@@ -96,7 +99,7 @@ def default_show_slugs() -> list[str]:
     return sorted(
         slug
         for slug, cfg in SHOWS.items()
-        if cfg.medium == "podcast"
+        if cfg.has_ad_reads
         and cfg.extraction_type in {"entity_extraction", "media_extraction"}
     )
 
@@ -202,11 +205,15 @@ def plan_changes(mentions: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], 
 
         stored_source = row.get("sponsor_source")
         stored_is_ad = stored_source is not None
-        verdict = classify_sponsor(
-            {**row, "is_editorial": original_model_flag(row)},
-            roster,
-            windows,
-            normalized_transcript=normalized,
+        verdict = (
+            classify_sponsor(
+                {**row, "is_editorial": original_model_flag(row)},
+                roster,
+                windows,
+                normalized_transcript=normalized,
+            )
+            if SHOWS[row["show_slug"]].has_ad_reads
+            else NOT_AN_AD
         )
 
         if verdict.is_sponsor and stored_source == verdict.source:
@@ -219,9 +226,9 @@ def plan_changes(mentions: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], 
         if verdict.is_sponsor:
             stats["would_tag"] += 1
         else:
-            # Only reachable when a previous retag tagged a row that the current
-            # detector no longer considers an ad. Surfaced rather than skipped: a
-            # detector change that un-tags rows is exactly what a review should see.
+            # A row tagged earlier that the current rules no longer call an ad: a
+            # detector change, or an article tagged before 2026-12-24 (--shows
+            # openai-blog). Surfaced rather than skipped: that is what a review should see.
             stats["would_untag"] += 1
         changes.append(
             {
@@ -324,6 +331,20 @@ def apply_changes(conn, changes: list[dict[str, Any]]) -> tuple[int, int]:
             cur.execute(
                 "UPDATE ai_entities SET updated_at = NOW() WHERE id = ANY(%s);",
                 (entity_ids,),
+            )
+        untagged = sorted({c["entity_id"] for c in changes
+                           if c.get("entity_id") is not None and not c["to"]["sponsor_source"]})
+        if untagged:
+            # "First seen as an ad" goes with the tag, unless an ad that day still stands.
+            cur.execute(
+                """
+                UPDATE ai_entities e SET attributes = e.attributes - 'first_seen_as_ad'
+                WHERE e.id = ANY(%s) AND NOT EXISTS (
+                    SELECT 1 FROM ai_mentions m JOIN episodes ep ON ep.id = m.episode_id
+                    WHERE m.entity_id = e.id AND m.sponsor_source IS NOT NULL
+                      AND ep.publish_date::date::text = e.attributes->>'first_seen_as_ad');
+                """,
+                (untagged,),
             )
     conn.commit()
     return len(changes), len(entity_ids)

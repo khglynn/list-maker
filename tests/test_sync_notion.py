@@ -310,7 +310,9 @@ def test_an_entity_with_no_ads_is_not_flagged_a_sponsor() -> None:
     props = build_notion_properties(entity())
     assert props["Sponsor"]["checkbox"] is False
     assert props["Ad mentions"]["number"] == 0
-    assert "First seen as ad" not in props
+    # An ad tag can come off (articles, 2026-12-24), so a page that exists has the date cleared.
+    assert props["First seen as ad"] == {"date": None}
+    assert "First seen as ad" not in build_notion_properties(entity(notion_page_id=None))
 
 
 def test_first_seen_as_ad_reaches_notion_when_recorded() -> None:

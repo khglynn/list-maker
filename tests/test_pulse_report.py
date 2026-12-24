@@ -28,7 +28,7 @@ def _show(slug: str = "ai-daily-brief", latest: str = "2026-06-06", days: int = 
     if fd == "caught_up":  # feed agrees with our latest
         fd = [ldate] if ldate else []
     return {"slug": slug, "latest": ldate, "days_since": days, "recent": recent,
-            "episodes": 10, "feed_dates": fd, "cfg": None}
+            "episodes": 10, "feed_dates": fd, "cfg": None, "last_saved": date(2026, 6, 12)}
 
 
 def _ep(identity: str, day: str, title: str = "An Episode") -> FeedEpisode:
@@ -131,7 +131,8 @@ def test_curated_source_is_curated_not_unverified() -> None:
     s["cfg"] = _Cfg("blog")
     status, state = show_status(s)
     assert state == "curated"
-    assert "unverified" not in status and "2026-06-10" in status
+    # When it was saved, not the date of the newest post (an old post saved today is new here).
+    assert "unverified" not in status and "last saved 2026-06-12" in status
 
 
 def test_digest_does_not_count_curated_as_unverified() -> None:

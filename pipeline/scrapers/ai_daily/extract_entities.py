@@ -44,6 +44,7 @@ from dotenv import load_dotenv
 # under two names would give the tests a different Sponsor class than the code uses.
 try:  # pragma: no cover - exercised by whichever entry point is in use
     from .sponsors import (
+        NOT_AN_AD,
         Sponsor,
         apply_sponsor_verdict,
         classify_sponsor,
@@ -53,6 +54,7 @@ try:  # pragma: no cover - exercised by whichever entry point is in use
 except ImportError:  # pragma: no cover - direct script execution
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     from sponsors import (  # type: ignore[no-redef]
+        NOT_AN_AD,
         Sponsor,
         apply_sponsor_verdict,
         classify_sponsor,
@@ -286,6 +288,13 @@ def parse_args() -> argparse.Namespace:
         help="Path to the per-episode sponsor roster sidecar written by "
         "run_new_episodes.prepare_extraction_inputs. Optional: without it the roster "
         "signal is unavailable and only transcript cues + the model's own flag apply.",
+    )
+    parser.add_argument(
+        "--no-ad-reads",
+        action="store_true",
+        default=False,
+        help="The source is an article or a document, not a podcast: tag no mention as an "
+        "ad. The orchestrator passes it from the show's config (ShowConfig.has_ad_reads).",
     )
     parser.add_argument(
         "--extraction-type",
@@ -953,6 +962,7 @@ def process_episode_mentions_with_stats(
     focus_core_types: bool = True,
     roster: Sequence[Sponsor] | None = None,
     transcript_text: str | None = None,
+    has_ad_reads: bool = True,
 ) -> tuple[list[dict[str, Any]], dict[str, int]]:
     """Turn a raw LLM response into the mentions that actually get loaded — and say
     what happened to the rest.
@@ -969,6 +979,9 @@ def process_episode_mentions_with_stats(
     detector (roster → phrase → model, see sponsors.classify_sponsor) that OVERRIDES the
     model's own flag in both directions, and carries `sponsor_source` so the row says
     where the verdict came from. The rollup caps ad weight; nothing is deleted.
+
+    has_ad_reads=False (articles, research docs: show_config.ShowConfig.has_ad_reads)
+    skips the detector: nothing in the source can be an ad, whatever the model answered.
 
     The stats exist because of 2026-08-23: the model returned ~5,000 tokens of
     candidates for episode 8429 and these filters removed every one, but nothing
@@ -1006,8 +1019,12 @@ def process_episode_mentions_with_stats(
             valid_types=profile.types,
             apply_tech_heuristics=profile.apply_tech_heuristics,
         )
-        verdict = classify_sponsor(
-            normalized, roster, windows, normalized_transcript=normalized_transcript
+        verdict = (
+            classify_sponsor(
+                normalized, roster, windows, normalized_transcript=normalized_transcript
+            )
+            if has_ad_reads
+            else NOT_AN_AD
         )
         apply_sponsor_verdict(normalized, verdict)
         if drop_sponsor_mentions and verdict.is_sponsor:
@@ -1036,6 +1053,7 @@ def process_episode_mentions(
     focus_core_types: bool = True,
     roster: Sequence[Sponsor] | None = None,
     transcript_text: str | None = None,
+    has_ad_reads: bool = True,
 ) -> list[dict[str, Any]]:
     """The mentions that actually get loaded (see process_episode_mentions_with_stats)."""
     mentions, _stats = process_episode_mentions_with_stats(
@@ -1047,6 +1065,7 @@ def process_episode_mentions(
         focus_core_types=focus_core_types,
         roster=roster,
         transcript_text=transcript_text,
+        has_ad_reads=has_ad_reads,
     )
     return mentions
 
@@ -1329,6 +1348,7 @@ def main() -> None:
             # refer to the same string. Passing the untruncated file would put windows
             # past --max-chars, where no snippet can ever land.
             transcript_text=transcript_text,
+            has_ad_reads=not args.no_ad_reads,
         )
         for key in FILTER_STAT_KEYS:
             filter_totals[key] += filter_stats[key]
@@ -1481,6 +1501,7 @@ def main() -> None:
                 "confidence_review_threshold": args.confidence_review_threshold,
                 "focus_core_types": args.focus_core_types,
                 "drop_sponsor_mentions": args.drop_sponsor_mentions,
+                "has_ad_reads": not args.no_ad_reads,
                 "sponsor_roster_episodes": sorted(
                     eid for eid, r in sponsor_rosters.items() if r
                 ),

@@ -482,3 +482,22 @@ def test_declared_empty_episodes_are_not_requeued() -> None:
     assert "completed_empty" in sql
     assert "r.parameters->'episodes' @> to_jsonb(ep.id)" in sql
     assert sql.count("%s") == len(conn.cursor_obj.params)
+
+
+@pytest.mark.parametrize("slug, flagged", [
+    ("openai-blog", True), ("anthropic-blog", True), ("saved-articles", True),
+    ("agentic-research", True), ("ai-daily-brief", False), ("pchh", False),
+])
+def test_only_sources_with_no_ad_reads_tell_the_extractor_so(monkeypatch, tmp_path, slug, flagged) -> None:
+    from pipeline import run_new_episodes as rne
+    from pipeline.show_config import get_show
+
+    ran: list = []
+    monkeypatch.setattr(rne, "run_script", lambda script, args, *a, **k: ran.append((script, args)) or True)
+    assert rne.extract_and_load_batch(
+        get_show(slug), [1], "b", tmp_path, tmp_path, tmp_path, tmp_path, dry_run=False, label="x")
+
+    (extract, extract_args), (load, load_args) = ran
+    assert extract.endswith("extract_entities.py") and load.endswith("load_entity_batch.py")
+    assert ("--no-ad-reads" in extract_args) is flagged
+    assert "--no-ad-reads" not in load_args  # the loader has no such option

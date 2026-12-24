@@ -27,6 +27,7 @@ import argparse
 import os
 import subprocess
 import sys
+from datetime import date
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -108,8 +109,12 @@ def sync_blog_mirror() -> bool:
     return result.returncode == 0
 
 
-def save_url(url: str, show_slug: str | None, skip_extract: bool = False, sync: bool = True) -> bool:
+def save_url(url: str, show_slug: str | None, skip_extract: bool = False, sync: bool = True,
+             published_on: date | None = None) -> bool:
     """Full save flow for one URL. Returns True on success.
+
+    published_on is the post's date when the caller knows it (the intake has it from the
+    feed); many pages, all of openai.com's among them, don't say.
 
     sync=False stores and extracts but leaves the Notion entity sync and the Blog Posts
     mirror to the caller: the weekly intake ingests dozens of posts in one run, and
@@ -126,7 +131,7 @@ def save_url(url: str, show_slug: str | None, skip_extract: bool = False, sync: 
 
     conn = get_db_connection()
     try:
-        episode_id = ingest_url(conn, slug, url, api_key)
+        episode_id = ingest_url(conn, slug, url, api_key, published_on)
         already_extracted = episode_has_mentions(conn, episode_id)
     finally:
         conn.close()

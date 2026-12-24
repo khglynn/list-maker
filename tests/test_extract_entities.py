@@ -23,10 +23,12 @@ from pipeline.scrapers.ai_daily.extract_entities import (
     parse_json_object,
     postprocess_mention_types,
     process_episode_mentions,
+    process_episode_mentions_with_stats,
     sanitize_fact,
     sanitize_mention,
     write_csv,
 )
+from pipeline.scrapers.ai_daily.sponsors import Sponsor
 
 
 def _mention(**overrides):
@@ -291,6 +293,56 @@ def test_process_episode_mentions_keeps_ads_tagged_by_default() -> None:
     # Editorial keeps a NULL source — the absence of evidence, not a fourth value.
     assert by_name["Sam Altman"]["is_editorial"] is True
     assert by_name["Sam Altman"]["sponsor_source"] is None
+
+
+def test_an_article_never_gets_an_ad_tag() -> None:
+    """Not from the model's answer, not from a cue phrase, not from a roster: an article
+    holds no ad reads (498 article mentions were tagged by 2026-12-21). The same input as
+    a podcast is tagged three ways, so this can't pass by the evidence being weak."""
+    text = "Today's episode is brought to you by HyperAgent, where you run fleets of agents."
+    raw = {"mentions": [
+        _mention(canonical_name="Claude Opus 5.6", mention_text="Claude Opus 5.6",
+                 context_snippet="Our new model.", is_editorial=False),
+        _mention(canonical_name="HyperAgent", mention_text="HyperAgent", context_snippet=text),
+        _mention(canonical_name="Blitzy", mention_text="Blitzy"),
+    ]}
+    args = (raw, 1, get_profile("entity_extraction"))
+    evidence = {"roster": [Sponsor("Blitzy", None)], "transcript_text": text}
+
+    podcast, _ = process_episode_mentions_with_stats(*args, **evidence)
+    assert [m["sponsor_source"] for m in podcast] == ["model", "phrase", "roster"]
+
+    article, stats = process_episode_mentions_with_stats(
+        *args, **evidence, has_ad_reads=False, drop_sponsor_mentions=True
+    )
+    assert [(m["is_editorial"], m["sponsor_source"]) for m in article] == [(True, None)] * 3
+    assert stats["sponsor_tagged"] == 0 and stats["non_editorial_dropped"] == 0
+
+
+@pytest.mark.parametrize("flags, tag", [([], "model"), (["--no-ad-reads"], "")])
+def test_the_no_ad_reads_flag_reaches_the_file_the_loader_reads(
+    monkeypatch, tmp_path, flags, tag
+) -> None:
+    import csv
+    import sys
+
+    from pipeline.scrapers.ai_daily import extract_entities as ee
+
+    (tmp_path / "eps.csv").write_text(
+        "episode_id,title,publish_date,episode_url\n7,A post,2026-12-21,https://x/a\n")
+    (tmp_path / "7-a-post.txt").write_text("Introducing Claude Opus 5.6.")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-test")
+    monkeypatch.setattr(ee, "load_environment", lambda root: None)
+    monkeypatch.setattr(ee, "model_extract", lambda **k: (
+        {"mentions": [_mention(is_editorial=False)]}, UsageInfo(1, 1, 2, None, None, None)))
+    monkeypatch.setattr(sys, "argv", [
+        "extract_entities.py", "--episodes", "7", "--episodes-csv", str(tmp_path / "eps.csv"),
+        "--transcripts-dir", str(tmp_path), "--output-dir", str(tmp_path / "out"),
+        "--batch-name", "b", *flags])
+    ee.main()
+
+    with open(tmp_path / "out" / "b" / "mentions.csv", newline="") as f:
+        assert [r["sponsor_source"] for r in csv.DictReader(f)] == [tag]
 
 
 def test_process_episode_mentions_can_still_drop_ads_on_request() -> None:

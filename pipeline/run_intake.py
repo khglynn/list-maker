@@ -333,9 +333,22 @@ def episode_id_for_url(conn, url: str) -> Optional[int]:
     return row["id"] if row else None
 
 
-def ingest_one(conn, row: dict, save_fn: Callable[[str, Optional[str]], bool], *,
+def post_date(row: dict) -> Optional[date]:
+    """The date a candidate's feed or index gave its post, or None.
+
+    A row found by search (`mention_id`) before 2026-12-24 was filed under the citing
+    podcast's date, and neither the upsert nor the scrape replaces a stored one.
+    """
+    found_by_search = "mention_id" in (row.get("discovered_via") or {})
+    if found_by_search and str(row.get("source")).startswith("podcast-"):
+        return None
+    return row.get("published_on")
+
+
+def ingest_one(conn, row: dict, save_fn: Callable[[str, Optional[date]], bool], *,
                override_by: Optional[str] = None) -> bool:
-    """Ingest one candidate through save_item.save_url and record what happened.
+    """Ingest one candidate through save_item.save_url, with the date its feed or index
+    gave, and record what happened.
 
     SystemExit is caught alongside Exception because `save_url` raises it for
     operational refusals (no local Obsidian folder for a PDF).
@@ -343,7 +356,7 @@ def ingest_one(conn, row: dict, save_fn: Callable[[str, Optional[str]], bool], *
     the exact failure the old queue's ingest loop was written to avoid.
     """
     try:
-        ok = bool(save_fn(row["url"], None))
+        ok = bool(save_fn(row["url"], post_date(row)))
         error = None if ok else "save_url reported failure"
     except (Exception, SystemExit) as exc:  # noqa: BLE001
         ok, error = False, str(exc)[:300]
@@ -356,13 +369,13 @@ def ingest_one(conn, row: dict, save_fn: Callable[[str, Optional[str]], bool], *
     return ok
 
 
-def save_for_intake(url: str, show_slug: Optional[str]) -> bool:
+def save_for_intake(url: str, published_on: Optional[date]) -> bool:
     """save_item.save_url without its per-post Notion sync; the run syncs once at the end
     (`sync_ingested`). Module-level so tests can replace it, and a late import so the
     module cycle with save_item stays broken."""
     from pipeline.save_item import save_url
 
-    return save_url(url, show_slug, sync=False)
+    return save_url(url, None, sync=False, published_on=published_on)
 
 
 def sync_ingested() -> bool:
@@ -374,7 +387,7 @@ def sync_ingested() -> bool:
 
 
 def process_overrides(conn, token: str, db_id: str,
-                      save_fn: Optional[Callable[[str, Optional[str]], bool]] = None,
+                      save_fn: Optional[Callable[[str, Optional[date]], bool]] = None,
                       ) -> tuple[int, int, list[str]]:
     """Ingest every row Kevin ticked "Pull anyway". Returns (ok, failed, unknown urls).
 

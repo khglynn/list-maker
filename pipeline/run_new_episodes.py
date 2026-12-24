@@ -471,6 +471,8 @@ def extract_and_load_batch(
         "--extraction-type", cfg.extraction_type or "entity_extraction",
         "--sponsor-roster-json", str(sponsor_roster_path),
     ]
+    if not cfg.has_ad_reads:
+        extract_args.append("--no-ad-reads")
     if not run_script(extract_script, extract_args, dry_run, label=label, timeout=900):
         print(f"  WARNING: {label} failed.")
         return False

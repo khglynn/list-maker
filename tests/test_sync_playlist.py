@@ -337,6 +337,20 @@ def test_items_without_a_playable_track_are_skipped() -> None:
     read = sync_playlist.get_playlist_tracks(sp, "PL")
     assert read.track_ids == {"t1"}
     assert read.complete is True  # skipped items are not a failed read
+    assert (read.entries, read.trackless) == (4, 3)
+
+
+def test_the_log_names_the_tracks_going_on_and_counts_the_copies(monkeypatch, capsys) -> None:
+    """20 Switched On Pop tracks went on again every run for three months, and no log said
+    which, or that copies were piling up. Both are readable from a dry run now."""
+    sp = FakeSpotify(playlist_pages=[playlist_page("b", "b", None)])
+    _wire_sync(monkeypatch, ["a", "b", "c"], sp)
+
+    sync_playlist.sync_show(show_id=1, dry_run=True)
+
+    out = capsys.readouterr().out
+    assert "Playlist has 1 different tracks in 3 entries (1 with no track)" in out
+    assert "Their ids: a c\n" in out
 
 
 def test_an_error_mid_pagination_is_reported_as_an_incomplete_read(capsys) -> None:

@@ -5,7 +5,11 @@ post must collapse to one key or we duplicate episodes and double-extract.
 """
 
 from datetime import date
+from types import SimpleNamespace
 
+import pytest
+
+from pipeline.scrapers.blog import import_blog
 from pipeline.scrapers.blog.import_blog import (
     canonicalize_url,
     parse_publish_date,
@@ -158,3 +162,87 @@ def test_a_different_post_with_the_same_title_gets_its_own_episode() -> None:
     conn = _Conn([{"id": 12, "transcript_text": other}, {"id": 13, "transcript_text": None}])
     assert _upsert(conn) == (99, True)
     assert not any(sql.startswith("UPDATE episodes") for sql, _ in conn.sql)
+
+
+# ── the post's real date ────────────────────────────────────────────────────
+
+OPENAI_URL = "https://openai.com/index/introducing-openai-o1"
+
+
+@pytest.fixture()
+def ingest(monkeypatch):
+    """ingest_url against a page of our choosing and a canned OpenAI feed; returns the
+    parameters of the INSERT."""
+    feed_reads: list = []
+
+    def fake_feed():
+        feed_reads.append(1)
+        return [SimpleNamespace(url="https://openai.com/index/introducing-openai-o1/",
+                                published_on=date(2024, 9, 12)),
+                SimpleNamespace(url="https://openai.com/index/undated", published_on=None)]
+
+    monkeypatch.setattr("pipeline.scrapers.intake.sources.fetch_openai_rss", fake_feed)
+    import_blog.openai_feed_dates.cache_clear()
+
+    def run(url=OPENAI_URL, metadata=None, published_on=None):
+        monkeypatch.setattr(import_blog, "scrape_post",
+                            lambda u, key: {"markdown": POST, "metadata": metadata or {}})
+        conn = _Conn([])
+        assert import_blog.ingest_url(conn, "openai-blog", url, None, published_on) == 99
+        return next(params for sql, params in conn.sql if sql.startswith("INSERT INTO episodes"))
+
+    run.feed_reads = feed_reads
+    yield run
+    import_blog.openai_feed_dates.cache_clear()
+
+
+def _dates(params) -> tuple:
+    """(the date a new row gets, the known date a row already there takes, or None)."""
+    return params[3], params[5]
+
+
+def test_the_date_the_intake_has_is_kept(ingest) -> None:
+    feed_date = date(2026, 12, 5)
+    assert _dates(ingest(published_on=feed_date)) == (feed_date, feed_date)
+    assert ingest.feed_reads == []  # nothing left to ask
+
+
+def test_the_page_s_own_date_comes_first(ingest) -> None:
+    page = {"article:published_time": "2026-12-04T10:00:00Z"}
+    assert _dates(ingest(metadata=page, published_on=date(2026, 12, 5)))[0] == date(2026, 12, 4)
+
+
+def test_an_openai_post_from_a_podcast_s_link_takes_the_feed_s_date(ingest) -> None:
+    # Half the OpenAI posts saved on 2026-12-21 came this way, with no date of their own.
+    assert _dates(ingest()) == (date(2024, 9, 12), date(2024, 9, 12))
+    ingest()
+    assert ingest.feed_reads == [1]  # one read for the run, not one per post
+
+
+def test_a_post_nobody_can_date_gets_today_and_says_the_date_is_unknown(ingest) -> None:
+    """Never an empty date (check_episode_identity fails the daily run on one), and never a
+    made-up one handed to a row that already has its own."""
+    assert _dates(ingest("https://openai.com/policies/terms")) == (date.today(), None)
+    assert _dates(ingest("https://openai.com/index/undated")) == (date.today(), None)
+    ingest.feed_reads.clear()
+    import_blog.openai_feed_dates.cache_clear()
+    assert _dates(ingest("https://example.com/a-post")) == (date.today(), None)
+    assert ingest.feed_reads == []  # only openai.com posts are in OpenAI's feed
+
+
+def test_a_feed_that_cannot_be_read_never_costs_the_save(ingest, monkeypatch) -> None:
+    def down():
+        ingest.feed_reads.append("down")
+        raise RuntimeError("feed is down")
+
+    monkeypatch.setattr("pipeline.scrapers.intake.sources.fetch_openai_rss", down)
+    assert _dates(ingest()) == (date.today(), None)
+    ingest()
+    assert ingest.feed_reads == ["down"]  # asked once, not once per post
+
+
+def test_saving_again_keeps_the_stored_date_unless_a_real_one_is_known() -> None:
+    conn = _Conn([])
+    _upsert(conn)
+    sql = next(s for s, _ in conn.sql if s.startswith("INSERT INTO episodes"))
+    assert "publish_date = COALESCE(%s, episodes.publish_date, EXCLUDED.publish_date)" in sql
