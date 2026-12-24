@@ -87,6 +87,7 @@ def gather(conn) -> tuple[list[dict], dict]:
         SELECT s.id, s.slug,
                COUNT(e.id) AS episodes,
                MAX(e.publish_date)::date AS latest,
+               MAX(e.scraped_at)::date AS last_saved,
                (CURRENT_DATE - MAX(e.publish_date)::date) AS days_since,
                COUNT(e.id) FILTER (WHERE e.publish_date >= CURRENT_DATE - {RECENT_WINDOW_DAYS}) AS recent
         FROM shows s LEFT JOIN episodes e ON e.show_id = s.id
@@ -141,7 +142,7 @@ def show_status(s: dict, today: date | None = None) -> tuple[str, str]:
     on purpose: it must NEVER be counted as green, or the pulse lies by omission.
 
     'curated' is for sources with no feed at all (blogs, saved articles, research docs):
-    their "latest" is just the last time something was saved by hand. Until 2026-09-01
+    they show when something was last saved, not when it was written. Until 2026-09-01
     they rendered as "❓ feed unverified" — five alarms on every pulse for something that
     was working exactly as designed.
 
@@ -153,7 +154,7 @@ def show_status(s: dict, today: date | None = None) -> tuple[str, str]:
     cfg = s.get("cfg")
     db_latest = s["latest"]
     if cfg is not None and s["slug"] in curated_show_slugs():
-        return f"📌 curated — {s['episodes']} item(s), last saved {db_latest}", "curated"
+        return f"📌 curated — {s['episodes']} item(s), last saved {s['last_saved']}", "curated"
 
     stopped = getattr(cfg, "collected_until", None)
     if stopped is not None:

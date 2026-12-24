@@ -1053,6 +1053,7 @@ def process_episode_mentions(
     focus_core_types: bool = True,
     roster: Sequence[Sponsor] | None = None,
     transcript_text: str | None = None,
+    has_ad_reads: bool = True,
 ) -> list[dict[str, Any]]:
     """The mentions that actually get loaded (see process_episode_mentions_with_stats)."""
     mentions, _stats = process_episode_mentions_with_stats(
@@ -1064,6 +1065,7 @@ def process_episode_mentions(
         focus_core_types=focus_core_types,
         roster=roster,
         transcript_text=transcript_text,
+        has_ad_reads=has_ad_reads,
     )
     return mentions
 

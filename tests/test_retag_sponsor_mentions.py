@@ -315,3 +315,8 @@ def test_an_article_is_never_tagged_and_an_old_tag_on_one_comes_off() -> None:
     assert [c["mention_id"] for c in changes] == [2]
     assert changes[0]["to"] == {"is_editorial": True, "sponsor_source": None}
     assert (stats["would_tag"], stats["would_untag"]) == (0, 1)
+
+    conn = _RecordingConn()
+    apply_changes(conn, changes)
+    cleared = [c for c in conn.cur.calls if "- 'first_seen_as_ad'" in c[0]]
+    assert [params for _sql, params in cleared] == [([28],)]

@@ -332,6 +332,20 @@ def apply_changes(conn, changes: list[dict[str, Any]]) -> tuple[int, int]:
                 "UPDATE ai_entities SET updated_at = NOW() WHERE id = ANY(%s);",
                 (entity_ids,),
             )
+        untagged = sorted({c["entity_id"] for c in changes
+                           if c.get("entity_id") is not None and not c["to"]["sponsor_source"]})
+        if untagged:
+            # "First seen as an ad" goes with the tag, unless an ad that day still stands.
+            cur.execute(
+                """
+                UPDATE ai_entities e SET attributes = e.attributes - 'first_seen_as_ad'
+                WHERE e.id = ANY(%s) AND NOT EXISTS (
+                    SELECT 1 FROM ai_mentions m JOIN episodes ep ON ep.id = m.episode_id
+                    WHERE m.entity_id = e.id AND m.sponsor_source IS NOT NULL
+                      AND ep.publish_date::date::text = e.attributes->>'first_seen_as_ad');
+                """,
+                (untagged,),
+            )
     conn.commit()
     return len(changes), len(entity_ids)
 

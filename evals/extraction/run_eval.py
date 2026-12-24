@@ -47,6 +47,7 @@ from evals.extraction.metrics import (  # noqa: E402
     type_counts,
 )
 from pipeline.common import get_db_connection, load_environment, post_slack  # noqa: E402
+from pipeline.show_config import get_show  # noqa: E402
 from pipeline.scrapers.ai_daily.sponsors import roster_from_raw_content  # noqa: E402
 from pipeline.scrapers.ai_daily.extract_entities import (  # noqa: E402
     DEFAULT_MODEL,
@@ -141,8 +142,8 @@ def reextract(route: ModelRoute, model: str, row: dict, max_chars: int) -> tuple
     profile = get_profile("entity_extraction")
     raw, _usage = model_extract(route, model, episode, transcript, profile)
     # Sponsor detection is part of the production path as of 2026-09-02 (ads are kept
-    # and tagged, not dropped), so the eval feeds it the same two inputs the orchestrator
-    # does — the episode's declared roster and the truncated transcript. Without them
+    # and tagged, not dropped), so the eval feeds it the same inputs the orchestrator does:
+    # the declared roster, the truncated transcript, whether the show has ads. Without them
     # this function would quietly stop being "the EXACT production path" it claims to be,
     # and the yield it measures would be a number production never produces.
     mentions = process_episode_mentions(
@@ -151,6 +152,7 @@ def reextract(route: ModelRoute, model: str, row: dict, max_chars: int) -> tuple
         profile,
         roster=roster_from_raw_content(row.get("raw_content")),
         transcript_text=transcript,
+        has_ad_reads=get_show(row["show_slug"]).has_ad_reads,
     )
     return collapse_to_entities(mentions), confidence_report(mentions)
 

@@ -404,6 +404,18 @@ def test_ingest_one_hands_over_the_date_the_feed_gave(monkeypatch) -> None:
     assert seen == [("https://x/a", date(2026, 9, 1)), ("https://x/b", None)]
 
 
+@pytest.mark.parametrize("source, via, passed_on", [
+    ("podcast-cited", {"mention_id": 7}, False),   # links.py's row: the podcast's date
+    ("podcast-linked", {"mention_id": 7, "cited_as": "x"}, False),  # found by search later
+    ("podcast-cited", {"cited_as": "x"}, True),    # the page's own date, from the scrape
+    ("openai-rss", {"feed": "f", "mention_id": 7}, True),  # the feed's, a show cited it too
+    ("anthropic-news", None, True),
+])
+def test_a_podcast_s_date_already_on_a_row_is_not_the_post_s(source, via, passed_on) -> None:
+    row = {"source": source, "discovered_via": via, "published_on": date(2026, 9, 1)}
+    assert R.post_date(row) == (date(2026, 9, 1) if passed_on else None)
+
+
 def test_process_overrides_ingests_ticked_rows_and_records_who_asked(monkeypatch) -> None:
     monkeypatch.setattr(R.notion_log, "override_rows", lambda token, db: [
         {"page_id": "p1", "url": "https://openai.com/index/a/"},

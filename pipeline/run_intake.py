@@ -333,6 +333,18 @@ def episode_id_for_url(conn, url: str) -> Optional[int]:
     return row["id"] if row else None
 
 
+def post_date(row: dict) -> Optional[date]:
+    """The date a candidate's feed or index gave its post, or None.
+
+    A row found by search (`mention_id`) before 2026-12-24 was filed under the citing
+    podcast's date, and neither the upsert nor the scrape replaces a stored one.
+    """
+    found_by_search = "mention_id" in (row.get("discovered_via") or {})
+    if found_by_search and str(row.get("source")).startswith("podcast-"):
+        return None
+    return row.get("published_on")
+
+
 def ingest_one(conn, row: dict, save_fn: Callable[[str, Optional[date]], bool], *,
                override_by: Optional[str] = None) -> bool:
     """Ingest one candidate through save_item.save_url, with the date its feed or index
@@ -344,7 +356,7 @@ def ingest_one(conn, row: dict, save_fn: Callable[[str, Optional[date]], bool], 
     the exact failure the old queue's ingest loop was written to avoid.
     """
     try:
-        ok = bool(save_fn(row["url"], row.get("published_on")))
+        ok = bool(save_fn(row["url"], post_date(row)))
         error = None if ok else "save_url reported failure"
     except (Exception, SystemExit) as exc:  # noqa: BLE001
         ok, error = False, str(exc)[:300]
