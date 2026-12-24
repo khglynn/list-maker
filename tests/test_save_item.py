@@ -12,6 +12,7 @@ modified by this file, and where the code and the plan disagreed the code won.
 
 from __future__ import annotations
 
+from datetime import date
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -245,8 +246,9 @@ def wired(monkeypatch):
     """Every collaborator of save_url, faked, with a record of what was called."""
     seen: dict = {"ingest": [], "extract": [], "sync": [], "pdf": [], "conns": []}
 
-    def fake_ingest(conn, slug, url, api_key):
+    def fake_ingest(conn, slug, url, api_key, published_on=None):
         seen["ingest"].append((slug, url, api_key))
+        seen["published_on"] = published_on
         return 909
 
     def fake_extract(cfg, episodes, dry_run):
@@ -298,6 +300,14 @@ def test_a_saved_url_is_stored_extracted_and_synced(wired) -> None:
     assert wired["extract"] == [("anthropic-blog", [(909, "transcript")], False)]
     assert wired["sync"] == ["anthropic-blog"]
     assert wired["conns"][0].closed is True
+
+
+def test_the_date_the_caller_knows_reaches_the_ingest(wired) -> None:
+    save_url("https://www.anthropic.com/news/x", None, published_on=date(2026, 12, 5))
+    assert wired["published_on"] == date(2026, 12, 5)
+
+    save_url("https://www.anthropic.com/news/x", None)
+    assert wired["published_on"] is None
 
 
 def test_an_explicit_show_slug_overrides_domain_resolution(wired) -> None:

@@ -18,6 +18,7 @@ import os
 import re
 import sys
 from datetime import date, datetime
+from functools import lru_cache
 from pathlib import Path
 from typing import Optional
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
@@ -84,8 +85,7 @@ def scrape_post(url: str, api_key: Optional[str]) -> dict:
 def parse_publish_date(metadata: dict, url: str = "") -> Optional[date]:
     """Best-effort publish date: page metadata first, then a /YYYY/MM/DD/ URL path
     (news sites like MIT Tech Review encode it there but omit it from og tags).
-    None if neither says — the caller falls back to today's date, an honest
-    "when we saved it" approximation that keeps the episode-identity check green.
+    None if neither says; ingest_url then asks what the intake and the feed know.
     """
     candidates = [
         metadata.get("article:published_time"),
@@ -110,6 +110,34 @@ def parse_publish_date(metadata: dict, url: str = "") -> Optional[date]:
         except ValueError:
             pass  # e.g. /2026/99/99/ — a path that merely looks like a date
     return None
+
+
+@lru_cache(maxsize=1)
+def openai_feed_dates() -> dict[str, date]:
+    """Every OpenAI post's publish date, by canonical address.
+
+    openai.com's pages carry no date, but its feed lists the whole archive (1,492 posts
+    back to 2015, read 2026-12-24), so it also dates a post that reached us another way:
+    a podcast's link, "Pull anyway", a save by hand. Read once per run. A feed that can't
+    be read costs dates, never the save.
+    """
+    from pipeline.scrapers.intake.sources import fetch_openai_rss
+
+    try:
+        posts = fetch_openai_rss()
+    except Exception as exc:  # noqa: BLE001 — see above
+        log.warning("OpenAI's feed could not be read, so its posts may go undated: %s", exc)
+        return {}
+    return {canonicalize_url(p.url): p.published_on for p in posts if p.published_on}
+
+
+def known_publish_date(metadata: dict, url: str, published_on: Optional[date]) -> Optional[date]:
+    """The post's real date, or None: its own page first, then what the caller knows (the
+    intake's feed or index date), then OpenAI's feed for an openai.com post."""
+    known = parse_publish_date(metadata, url) or published_on
+    if known is None and urlsplit(url).netloc == "openai.com":
+        known = openai_feed_dates().get(url)
+    return known
 
 
 TITLE_SEPARATOR = re.compile(r"\s*[|—]\s+(?=[^|]*$)")
@@ -198,9 +226,13 @@ def find_moved_post(cur, show_id: int, url: str, title: str, markdown: str) -> O
     return None
 
 
-def upsert_post(conn, show_id: int, url: str, title: str, publish_date: date,
+def upsert_post(conn, show_id: int, url: str, title: str, publish_date: Optional[date],
                 markdown: str, metadata: dict) -> tuple[int, bool]:
     """Insert/refresh the episode + full-text rows. Returns (episode_id, created).
+
+    publish_date None means nobody knows it. A new row then takes today, when we saved it
+    (check_episode_identity fails the daily run on an empty date), and a row already there
+    keeps the date it has: until 2026-12-24 saving a post again put today's over a good one.
 
     Re-ingesting the same canonical URL refreshes title/text instead of duplicating
     (ON CONFLICT (url) / ON CONFLICT (episode_id)), and a post that moved keeps its
@@ -225,10 +257,11 @@ def upsert_post(conn, show_id: int, url: str, title: str, publish_date: date,
                 INSERT INTO episodes (show_id, title, url, publish_date, scraped_at, raw_content)
                 VALUES (%s, %s, %s, %s, now(), %s)
                 ON CONFLICT (url) DO UPDATE
-                  SET title = EXCLUDED.title, publish_date = EXCLUDED.publish_date
+                  SET title = EXCLUDED.title,
+                      publish_date = COALESCE(%s, episodes.publish_date, EXCLUDED.publish_date)
                 RETURNING id, (xmax = 0) AS created
                 """,
-                (show_id, title, url, publish_date, raw_content),
+                (show_id, title, url, publish_date or date.today(), raw_content, publish_date),
             )
             row = cur.fetchone()
             episode_id, created = row["id"], row["created"]
@@ -245,8 +278,12 @@ def upsert_post(conn, show_id: int, url: str, title: str, publish_date: date,
     return episode_id, created
 
 
-def ingest_url(conn, show_slug: str, url: str, api_key: str) -> int:
-    """Scrape + store one post under a curated show. Returns the episode id."""
+def ingest_url(conn, show_slug: str, url: str, api_key: Optional[str],
+               published_on: Optional[date] = None) -> int:
+    """Scrape + store one post under a curated show. Returns the episode id.
+
+    published_on: the date the caller already has for it (the intake's feed or index date).
+    """
     cfg = get_show(show_slug)
     canonical = canonicalize_url(url)
     scraped = scrape_post(canonical, api_key)
@@ -259,14 +296,14 @@ def ingest_url(conn, show_slug: str, url: str, api_key: str) -> int:
         )
     metadata = scraped["metadata"]
     title = pick_title(metadata, canonical)
-    publish_date = parse_publish_date(metadata, canonical) or date.today()
+    publish_date = known_publish_date(metadata, canonical, published_on)
     episode_id, created = upsert_post(
         conn, cfg.show_id, canonical, title, publish_date, markdown, metadata
     )
     log.info(
         "%s ep %s (%s): %r (%s, %d chars)",
         "created" if created else "refreshed", episode_id, show_slug, title,
-        publish_date, len(markdown),
+        publish_date or "no date known", len(markdown),
     )
     return episode_id
 

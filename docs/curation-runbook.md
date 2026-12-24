@@ -58,7 +58,7 @@ cd pipeline && ./venv/bin/python save_item.py --url <article-url>
 ```
 
 - Show resolves by domain (openai.com → openai-blog, anthropic.com → anthropic-blog, anything else → saved-articles).
-- Flow: scrape → store (episode + full text) → extract mentions for just that episode → entity sync (shared Tech DB) → Blog Posts full-text mirror. Re-saving the same URL refreshes the text without duplicating or re-extracting.
+- Flow: scrape → store (episode + full text) → extract mentions for just that episode → entity sync (shared Tech DB) → Blog Posts full-text mirror. Re-saving the same URL refreshes the text without duplicating or re-extracting, and keeps the date it has unless the page or feed gives one.
 - A `.pdf` URL downloads into the Obsidian research folder instead (`RESEARCH_DOCS_DIR` overrides the default vault path) — reports live as files there, linked from Obsidian, not as DB rows.
 - One-off **podcast episode** saves are deliberately not built yet (no concrete case has needed one; narrated articles save better via `--url`). If it comes up: the backlog item is a Taddy episode lookup.
 

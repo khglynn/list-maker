@@ -384,7 +384,7 @@ def test_ingest_one_catches_system_exit_so_one_bad_row_cannot_end_the_run(monkey
     rec = _Recorder()
     _patch_store(monkeypatch, rec)
 
-    def refuses(url, show):
+    def refuses(url, published_on):
         raise SystemExit("Research folder not found — PDF saves are local-only")
 
     assert R.ingest_one(object(), {"id": 1, "url": "https://x/r.pdf"}, refuses,
@@ -392,6 +392,16 @@ def test_ingest_one_catches_system_exit_so_one_bad_row_cannot_end_the_run(monkey
     assert rec.names() == ["mark_failed"]
     assert "local-only" in rec.calls[0][1][1]
     assert rec.calls[0][2]["override_by"] == "kevin"
+
+
+def test_ingest_one_hands_over_the_date_the_feed_gave(monkeypatch) -> None:
+    _patch_store(monkeypatch, _Recorder())
+    monkeypatch.setattr(R, "episode_id_for_url", lambda conn, url: 42)
+    seen: list = []
+    for row in ({"id": 1, "url": "https://x/a", "published_on": date(2026, 9, 1)},
+                {"id": 2, "url": "https://x/b", "published_on": None}):
+        assert R.ingest_one(object(), row, lambda url, published_on: seen.append((url, published_on)) or True)
+    assert seen == [("https://x/a", date(2026, 9, 1)), ("https://x/b", None)]
 
 
 def test_process_overrides_ingests_ticked_rows_and_records_who_asked(monkeypatch) -> None:
@@ -842,12 +852,12 @@ def test_notion_is_synced_once_per_run_after_ingesting(monkeypatch) -> None:
     assert syncs == [1]
 
 
-def test_save_for_intake_defers_the_sync(monkeypatch) -> None:
+def test_save_for_intake_defers_the_sync_and_passes_the_date(monkeypatch) -> None:
     import pipeline.save_item as SI
-    seen: dict = {}
-    monkeypatch.setattr(SI, "save_url", lambda url, show, skip_extract=False, sync=True: seen.update(sync=sync) or True)
-    assert R.save_for_intake("https://x/a", None) is True
-    assert seen == {"sync": False}
+    seen: list = []
+    monkeypatch.setattr(SI, "save_url", lambda url, show, **kw: seen.append((url, show, kw)) or True)
+    assert R.save_for_intake("https://x/a", date(2026, 9, 1)) is True
+    assert seen == [("https://x/a", None, {"sync": False, "published_on": date(2026, 9, 1)})]
 
 
 def test_main_closes_the_connection_even_when_the_run_raises(monkeypatch) -> None:

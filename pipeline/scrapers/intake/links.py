@@ -26,7 +26,6 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from datetime import date
 from typing import Callable, Optional
 from urllib.parse import urlsplit
 
@@ -143,14 +142,11 @@ def resolve_one(mention: dict, results: list[dict], query: str) -> Resolution:
 
 
 def as_candidate(mention: dict, resolution: Resolution) -> Candidate:
-    published = mention.get("publish_date")
-    if isinstance(published, str):
-        published = date.fromisoformat(published)
     return Candidate(
         source="podcast-cited",
         title=mention["canonical_name"],
         url=resolution.url,
-        published_on=published,
+        published_on=None,  # the podcast's date is not the post's (mentions._as_candidate)
         category=[mention["mention_type"]],
         blurb=(mention.get("context_snippet") or mention.get("ctx") or "")[:500],
         discovered_via={"mention_id": mention["mention_id"], "episode_id": mention.get("episode_id"),

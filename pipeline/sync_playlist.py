@@ -77,10 +77,15 @@ class PlaylistRead(NamedTuple):
     the only dedup that exists (Spotify accepts a track a playlist already holds, and
     nothing in this repo ever removes one), so acting on a partial read means re-adding
     real tracks and growing duplicates only a human can clean up.
+
+    `entries` counts every row of the playlist, copies included, and `trackless` the rows
+    Spotify returned with no track (a song it has removed).
     """
 
     track_ids: Set[str]
     complete: bool
+    entries: int = 0
+    trackless: int = 0
 
 
 class AddOutcome(NamedTuple):
@@ -106,6 +111,7 @@ def get_playlist_tracks(sp: spotipy.Spotify, playlist_id: str) -> PlaylistRead:
     """
     track_ids = set()
     offset = 0
+    trackless = 0
 
     while True:
         try:
@@ -118,6 +124,8 @@ def get_playlist_tracks(sp: spotipy.Spotify, playlist_id: str) -> PlaylistRead:
                 track = item.get("track")
                 if track and track.get("id"):
                     track_ids.add(track["id"])
+                else:
+                    trackless += 1
 
             offset += len(items)
             if len(items) < 100:
@@ -127,9 +135,9 @@ def get_playlist_tracks(sp: spotipy.Spotify, playlist_id: str) -> PlaylistRead:
             print(f"Error fetching playlist tracks: {e}", file=sys.stderr)
             # Everything read so far is still returned — the caller decides what to do
             # with a partial picture — but it is now unmistakably marked partial.
-            return PlaylistRead(track_ids, complete=False)
+            return PlaylistRead(track_ids, False, offset, trackless)
 
-    return PlaylistRead(track_ids, complete=True)
+    return PlaylistRead(track_ids, True, offset, trackless)
 
 
 def add_tracks_to_playlist(
@@ -339,7 +347,8 @@ def sync_show(
     sp = get_spotify_client(cache_path)
     playlist = get_playlist_tracks(sp, playlist_id)
     existing_tracks = playlist.track_ids
-    print(f"  Playlist has {len(existing_tracks)} tracks")
+    print(f"  Playlist has {len(existing_tracks)} different tracks in {playlist.entries} "
+          f"entries ({playlist.trackless} with no track)")
     stats["existing_tracks"] = len(existing_tracks)
 
     if not playlist.complete:
@@ -362,6 +371,12 @@ def sync_show(
     new_tracks = [t for t in db_tracks if t not in existing_tracks]
     print(f"  {len(new_tracks)} new tracks to add")
     stats["new_tracks"] = len(new_tracks)
+    if new_tracks:
+        # By id, so a track that is "new" on every run can be seen and looked up: 20 of
+        # Switched On Pop's were re-added on every run from 2026-09-25 to 12-23, because
+        # Spotify never lists them under the id we added.
+        more = f" and {len(new_tracks) - 50} more" if len(new_tracks) > 50 else ""
+        print(f"  Their ids: {' '.join(new_tracks[:50])}{more}")
 
     if not new_tracks:
         print("Playlist is already up to date!")

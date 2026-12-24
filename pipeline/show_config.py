@@ -22,9 +22,10 @@ class ShowConfig:
     content_types: list[str]  # "music", "entities", "mixed"
 
     # What kind of source this is. Podcasts flow through the scheduled orchestrator;
-    # "blog" and "research" sources are CURATED — ingested via save_item/the pull queue,
-    # never the daily import — so data_health skips their feed/staleness checks.
-    medium: str = "podcast"  # "podcast" | "blog" | "research"
+    # everything else is CURATED — ingested via save_item or the weekly intake, never the
+    # daily import — so data_health skips their feed/staleness checks. It also decides
+    # whether a mention can be an ad at all (has_ad_reads, below).
+    medium: str = "podcast"  # "podcast" | "blog" | "research" | "episode" (a one-off podcast episode)
 
     # The scheduled importer: "rss" (scrapers/rss/import_feed.py, every show's own feed)
     # or "gabfest_rss" (the Culture Gabfest importer, kept because it is show-notes only
@@ -117,6 +118,18 @@ class ShowConfig:
 
     # Extraction
     extraction_type: Optional[str] = None  # "entity_extraction", "song_extraction"
+
+    @property
+    def has_ad_reads(self) -> bool:
+        """Whether this source can hold a sponsor read: a podcast can, an article can't.
+
+        Sponsor detection is written for podcasts, and its last resort is the extraction
+        model's answer to a question about ad reads. Asked about a company's own post, the
+        model often calls the company's products advertising: 498 of 4,649 article mentions
+        were stored as ads that way between 2026-09-28 and 12-21 (29 of 30 in one Claude
+        release post), which ticks Sponsor on the product in Notion and caps its count.
+        """
+        return self.medium in ("podcast", "episode")
 
 
 # The cut-over from Taddy (claude-plans/2026-11-23-off-taddy-plan.md, phase 3) merged

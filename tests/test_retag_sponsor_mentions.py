@@ -305,3 +305,13 @@ def test_apply_writes_nothing_when_there_is_nothing_to_change() -> None:
     conn = _RecordingConn()
     assert apply_changes(conn, []) == (0, 0)
     assert conn.cur.calls == [] and conn.commits == 0
+
+
+def test_an_article_is_never_tagged_and_an_old_tag_on_one_comes_off() -> None:
+    changes, stats = plan_changes([
+        _row(id=1, show_slug="openai-blog"),  # named in the roster, so an ad on a podcast
+        _row(id=2, show_slug="openai-blog", is_editorial=False, sponsor_source="model"),
+    ])
+    assert [c["mention_id"] for c in changes] == [2]
+    assert changes[0]["to"] == {"is_editorial": True, "sponsor_source": None}
+    assert (stats["would_tag"], stats["would_untag"]) == (0, 1)

@@ -85,4 +85,5 @@ def test_resolve_mentions_survives_a_failed_search_and_builds_candidates() -> No
     assert res[1].url == "https://ramp.com/data/ai-index"
     cand = L.as_candidate(p["mention"], res[1])
     assert cand.source == "podcast-cited" and cand.url == res[1].url and cand.category == ["report"]
+    assert cand.published_on is None  # the podcast's date (the probe has one) isn't the post's
     assert cand.discovered_via["mention_id"] == 1 and cand.discovered_via["link_confidence"] == res[1].confidence
