@@ -11,14 +11,23 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+import time
 from dataclasses import asdict, dataclass, field
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Iterable, Optional
 
+import requests
+
 # Allow running as `python pipeline/data_health.py` from the repo root.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from common import get_db_connection, load_environment, recorded_spotify_signin, spotify_signin_status
+from common import (
+    get_db_connection,
+    load_environment,
+    recorded_spotify_signin,
+    renewal_status,
+    spotify_signin_status,
+)
 from feed_check import FeedEpisode, feed_recent_dates, feed_recent_episodes
 from show_config import (
     BLOG_NOTION_SHOWS,
@@ -1877,8 +1886,71 @@ def check_spotify_signin(today: date | None = None) -> Optional[CheckResult]:
     if not found:
         return None
     status, sentence = spotify_signin_status(due, today)
-    return CheckResult("spotify_signin_countdown", status, sentence,
-                       [] if status == "pass" else [sentence])
+    return CheckResult("spotify_signin_countdown", status, sentence, [])
+
+
+# The Cloudflare timer that starts every run (cloudflare-trigger/worker.js) holds a GitHub
+# key and says on this page when GitHub last told it the key ends.
+TRIGGER_HEALTH_URL = "https://list-maker-cron.kevinhg.workers.dev/health"
+GITHUB_KEY_HOWTO = (
+    "make a new one and paste it into Cloudflare, about two minutes on a phone: "
+    "https://github.com/khglynn/list-maker/blob/main/cloudflare-trigger/README.md#renewing-the-github-key"
+)
+
+
+def _trigger_health(attempts: int = 3) -> dict[str, Any]:
+    """The timer's health page. Asked again after a miss: one dropped request isn't news."""
+    for attempt in range(1, attempts + 1):
+        try:
+            response = requests.get(TRIGGER_HEALTH_URL, timeout=10)
+            response.raise_for_status()
+            return response.json()
+        except requests.RequestException:
+            if attempt == attempts:
+                raise
+            time.sleep(5 * attempt)
+
+
+def _github_key_due() -> date:
+    """The UTC date the timer's GitHub key ends, or a ValueError saying why nobody knows.
+
+    GitHub sends the date with every answer to a key that has one, as "2027-01-20 06:00:00
+    UTC" or with an offset instead ("-0600"); the timer passes it on as it came.
+    """
+    try:
+        health = _trigger_health()
+    except requests.RequestException as exc:
+        raise ValueError(f"the timer's health page didn't answer ({exc})") from exc
+    if "github_key" not in health:
+        raise ValueError("the live timer is older than this check, so cloudflare-trigger needs a deploy")
+    if not health["github_key"]:
+        raise ValueError("the timer has no answer from GitHub on record")
+    ends_at = health["github_key"].get("ends_at")
+    if not ends_at:
+        raise ValueError("GitHub's last answer to the timer had no end date (a key made without one sends none)")
+    try:
+        ends = datetime.strptime(ends_at.replace("UTC", "+0000"), "%Y-%m-%d %H:%M:%S %z")
+    except ValueError as exc:
+        raise ValueError(f"GitHub sent the end date in a new form, {ends_at!r}") from exc
+    return ends.astimezone(timezone.utc).date()
+
+
+def check_github_key(today: date | None = None) -> CheckResult:
+    """Days left on the GitHub key the Cloudflare timer starts every run with.
+
+    When it ends, no run starts, so nothing here could say so: this fails 21 days out,
+    while runs still start (the Spotify countdown's rule, common.renewal_status). The date
+    is GitHub's own, read by the timer each day, so a renewal needs no date changed here.
+    A date that can't be read fails too, unlike an unstamped Spotify sign-in: a warning
+    reaches nobody, and the end would then come unannounced.
+    """
+    try:
+        status, sentence = renewal_status("The GitHub key that starts every run", _github_key_due(),
+                                          "no podcast or music run starts", GITHUB_KEY_HOWTO, today)
+    except ValueError as exc:
+        status = "fail"
+        sentence = f"Nobody would be warned before the GitHub key that starts every run ends: {exc}."
+    return CheckResult("github_key_countdown", status, sentence, [])
 
 
 def run_checks(
@@ -1901,9 +1973,11 @@ def run_checks(
         check_possible_entity_alias_splits(conn),
     ]
     if include_feed_check:
-        # Opt-in: downloads every show's RSS feed. The CLI enables it (the daily alarm);
-        # the pulse omits it because it does its own per-show feed display.
+        # Opt-in: these two reach the network, one for every show's RSS feed. The CLI
+        # enables them (the daily alarm); the pulse omits them because it does its own
+        # per-show feed display.
         checks.append(check_import_caught_up(conn, owned=feed_owned))
+        checks.append(check_github_key())
     return checks
 
 

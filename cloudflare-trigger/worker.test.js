@@ -323,6 +323,57 @@ test("the manual trigger records itself, so the deploy-verification dispatch is 
   assert.deepEqual(JSON.parse(kv.store.get(key)).inputs, { show_id: "1" });
 });
 
+// --- when the GitHub key ends ------------------------------------------------
+
+const KEY_ENDS = "2027-01-20 06:00:00 UTC";
+const dispatchAnswers = (headers) => [
+  ["/dispatches", () => new Response(null, { status: 204, headers })],
+  ["/runs?", () => jsonResponse({ workflow_runs: [] })],
+  [SLACK, () => new Response("ok")],
+];
+const keyOnHealth = async (kv) => {
+  const res = await worker.fetch(new Request("https://w.example/health"), { DISPATCH_LOG: kv });
+  return (await res.json()).github_key;
+};
+
+test("the day's fire leaves the key's end date on /health, as GitHub sent it", async () => {
+  const kv = fakeKv();
+  const impl = fakeFetch(dispatchAnswers({ "GitHub-Authentication-Token-Expiration": KEY_ENDS }));
+  await withFetch(impl, () => runScheduled({ GH_PAT: "pat", DISPATCH_LOG: kv }));
+  assert.equal((await keyOnHealth(kv)).ends_at, KEY_ENDS);
+});
+
+test("the manual trigger refreshes it too, so a new key shows without waiting a day", async () => {
+  const kv = fakeKv({ "meta:github_key": JSON.stringify({ ends_at: KEY_ENDS }) });
+  const renewed = "2027-12-31 18:00:00 UTC";
+  const impl = fakeFetch(dispatchAnswers({ "GitHub-Authentication-Token-Expiration": renewed }));
+  await withFetch(impl, () =>
+    worker.fetch(new Request("https://w.example/?token=secret"), {
+      GH_PAT: "pat",
+      TRIGGER_TOKEN: "secret",
+      DISPATCH_LOG: kv,
+    })
+  );
+  assert.equal((await keyOnHealth(kv)).ends_at, renewed);
+});
+
+test("an answer without an end date replaces the old date: a stale one would read as fine", async () => {
+  const kv = fakeKv({ "meta:github_key": JSON.stringify({ ends_at: KEY_ENDS }) });
+  const impl = fakeFetch(dispatchAnswers({}));
+  await withFetch(impl, () => runScheduled({ GH_PAT: "pat", DISPATCH_LOG: kv }));
+  assert.equal((await keyOnHealth(kv)).ends_at, null);
+});
+
+test("a refused dispatch says nothing about the key's end, so the last date stands", async () => {
+  const kv = fakeKv({ "meta:github_key": JSON.stringify({ ends_at: KEY_ENDS }) });
+  const impl = fakeFetch([
+    ["/dispatches", () => jsonResponse({ message: "Bad credentials" }, 401)],
+    ["/runs?", () => jsonResponse({ workflow_runs: [] })],
+  ]);
+  await withFetch(impl, () => runScheduled({ GH_PAT: "pat", DISPATCH_LOG: kv }));
+  assert.equal((await keyOnHealth(kv)).ends_at, KEY_ENDS);
+});
+
 // --- recording -------------------------------------------------------------
 
 test("every dispatch is recorded under its own key, with its inputs", async () => {

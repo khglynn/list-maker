@@ -228,6 +228,26 @@ SPOTIFY_SCOPE = (
 )
 
 
+# How early a run warns about something only a person can renew: the Spotify sign-in
+# (three weekly TAL runs and six SOP runs of notice) and the timer's GitHub key.
+RENEWAL_WARNING_DAYS = 21
+
+
+def renewal_status(what: str, due, after: str, fix: str, today=None) -> tuple[str, str]:
+    """(pass | fail, one sentence) for `what`, which stops working on the date `due`.
+
+    Counted in UTC, the way both dates are kept: a local date would shift the count by a
+    day every evening in Central time.
+    """
+    from datetime import datetime, timezone
+
+    days_left = (due - (today or datetime.now(timezone.utc).date())).days
+    if days_left > RENEWAL_WARNING_DAYS:
+        return "pass", f"{what} ends on {due.isoformat()} ({days_left} days left)."
+    when = f"in {days_left} day(s), on {due.isoformat()}" if days_left >= 0 else f"on {due.isoformat()}"
+    return "fail", f"{what} ends {when}; after that {after}. Fix: {fix}"
+
+
 # Where a local run keeps the token; CI writes the SPOTIFY_CACHE_JSON secret to its own
 # path and passes --cache-path. Shared with spotify-bulk-actions-mcp on Kevin's Mac.
 DEFAULT_SPOTIFY_CACHE_PATH = "~/DevKev/personal/spotify-bulk-actions-mcp/.spotify_cache/.cache"
@@ -239,7 +259,6 @@ DEFAULT_SPOTIFY_CACHE_PATH = "~/DevKev/personal/spotify-bulk-actions-mcp/.spotif
 # Spotify exposes no expiry date, so spotify_reauth.py stamps the sign-in time into the
 # cache as SPOTIFY_AUTHORIZED_AT_KEY and every music run counts down from it.
 SPOTIFY_SIGNIN_LIFETIME_DAYS = 180
-SPOTIFY_SIGNIN_WARNING_DAYS = 21  # three weekly TAL runs (and six SOP runs) of notice
 SPOTIFY_AUTHORIZED_AT_KEY = "authorized_at"
 SPOTIFY_REAUTH_HOWTO = (
     "sign in again on a computer that has the Spotify keys (spotify-bulk-actions-mcp/.env) "
@@ -350,22 +369,11 @@ SPOTIFY_SIGNIN_RECORD = "spotify_signin.json"
 
 
 def spotify_signin_status(due, today=None) -> tuple[str, str]:
-    """(pass | warn | fail, one sentence) for a sign-in that runs out on `due`.
-
-    Counted in UTC, the way spotify_reauth.py stamps the sign-in: a local date would
-    shift the count by a day every evening in Central time.
-    """
-    from datetime import datetime, timezone
-
+    """(pass | warn | fail, one sentence) for a sign-in that runs out on `due`."""
     if due is None:
         return "warn", ("The Spotify sign-in's date isn't known (the token wasn't saved by "
                         f"spotify_reauth.py), so it can't be warned about early. Fix: {SPOTIFY_REAUTH_HOWTO}")
-    days_left = (due - (today or datetime.now(timezone.utc).date())).days
-    if days_left > SPOTIFY_SIGNIN_WARNING_DAYS:
-        return "pass", f"Spotify sign-in ends on {due.isoformat()} ({days_left} days left)."
-    when = f"in {days_left} day(s), on {due.isoformat()}" if days_left >= 0 else f"on {due.isoformat()}"
-    return "fail", (f"Spotify sign-in ends {when}; after that no songs reach the playlists. "
-                    f"Fix: {SPOTIFY_REAUTH_HOWTO}")
+    return renewal_status("Spotify sign-in", due, "no songs reach the playlists", SPOTIFY_REAUTH_HOWTO, today)
 
 
 def record_spotify_signin(due) -> bool:

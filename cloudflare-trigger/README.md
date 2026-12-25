@@ -6,7 +6,7 @@ what that day dispatches via GitHub `workflow_dispatch` (pinned by `worker.test.
 
 | When (UTC 20:30)  | Workflow                    | What runs                                          |
 |-------------------|-----------------------------|----------------------------------------------------|
-| every day         | `entities.yml`              | AI Daily, Hard Fork, PCHH, Culture Gabfest → Notion |
+| every day         | `entities.yml`              | AI Daily, Machine Gods, PCHH, Culture Gabfest → Notion |
 | Mon               | `pipeline.yml` show_id=2    | This American Life (music → Spotify)               |
 | Wed, Fri          | `pipeline.yml` show_id=1    | Switched on Pop (music → Spotify)                  |
 | Mon               | `eval.yml`, `blogs.yml`     | extraction eval; curated intake (discover + judge)    |
@@ -17,8 +17,38 @@ days of inactivity — silently. A Cloudflare Worker Cron has no such limit, so 
 workflow's `schedule:` block is gone and this Worker is their only trigger. Why one
 cron: the Workers Free plan caps cron triggers at 5 **per account** (verified
 2026-08-26) and other projects need slots. The single cron string lives in two places
-that must match: `wrangler.toml [triggers].crons` and `DAILY_CRON` in `worker.js` —
-the Worker alerts to Slack if they ever drift.
+that must match: `triggers.crons` in `wrangler.jsonc` and `DAILY_CRON` in `worker.js` —
+the Worker says so if they ever drift.
+
+**Where its messages go:** Slack, but only once its own `SLACK_WEBHOOK_URL` secret is set.
+It isn't (read 2026-12-24; why: `docs/alerts.md`), so today they reach its logs only.
+`/health` adds how yesterday's started runs ended, but not a start GitHub refused: with a
+dead key it can look fine. What does get told is a failing check in the daily run, which is
+how the GitHub key's end is announced, while runs still start (next section).
+
+## Renewing the GitHub key
+
+Every run is started with one GitHub key, the Worker's `GH_PAT` secret. When it ends, no
+podcast or music run starts. GitHub sends the key's end date with every answer, the Worker
+keeps the last one, and three weeks ahead the daily run fails its `github_key_countdown`
+check, which opens an issue while everything still works. A date it can't read fails the
+same check. **No date is written down anywhere, so a renewal is only these steps**, about
+two minutes on a phone:
+
+1. **Make the key:** open
+   [this filled-in GitHub form](https://github.com/settings/personal-access-tokens/new?name=list-maker+timer&description=Starts+list-maker%27s+daily+runs+from+its+Cloudflare+timer&target_name=khglynn&expires_in=366&actions=write),
+   signed in as `khglynn`. The name, the end date (a year out) and the one permission
+   (Actions: read and write) are filled in.
+2. **The one thing the link can't fill in:** under **Repository access** pick **Only select
+   repositories**, then `khglynn/list-maker`. Then **Generate token**, and copy it.
+3. **Paste it into the timer:** open
+   [its settings in Cloudflare](https://dash.cloudflare.com/759a850a3af3e2fbf1ab036e7eb2f231/workers/services/view/list-maker-cron/production/settings)
+   (the personal trimm account). Under **Variables and Secrets** edit `GH_PAT`, paste the key
+   as its value, keep its type **Secret**, and press **Deploy**.
+
+The next daily run starts with the new key, `/health` shows its end date, and the issue
+closes itself after two green runs. Leave the old key alone, since it ends by itself. The new
+one is only for this timer, which starts runs and reads whether they passed, nothing else.
 
 ## Did the work actually run? (since 2026-09-03)
 
@@ -51,8 +81,12 @@ scheduled run plus a manual re-run — this really happened on 2026-09-02) the
 ```json
 { "worker": "list-maker-cron",
   "last_fire":   { "at": "…", "cron": "30 20 * * *" },
-  "last_verify": { "at": "…", "results": [ { "workflow": "…", "verdict": "success" } ] } }
+  "last_verify": { "at": "…", "results": [ { "workflow": "…", "verdict": "success" } ] },
+  "github_key":  { "read_at": "…", "ends_at": "2027-01-20 06:00:00 UTC" } }
 ```
+
+`github_key` is the key's end date exactly as GitHub's last answer gave it, `null` inside
+when that answer had none.
 
 `last_verify` distinguishes *checked and fine* from *never checked*: with no
 `GH_PAT` it carries `"skipped"` instead of `"results"`, because an empty results
@@ -65,44 +99,28 @@ Worker is gone" — the single failure no code inside a Worker can ever report a
 itself. `fleet-watchdog` (in `khglynn/self-hosted-mcps`) polls it and alerts when
 `last_fire` is older than 26h.
 
-## Deploy (personal **trimm** Cloudflare — account_id already set)
+## Deploy (personal **trimm** Cloudflare)
 
-Deploy from a **personal-profile** Claude session or your own terminal, never from
-the Tecovas profile. Check first — `npx wrangler whoami` must say
-`Kevin@trimm.co's Account` (verified 2026-09-01: the personal profile's
-`CLOUDFLARE_API_TOKEN` is the trimm token; a bare terminal falls back to your trimm
-OAuth login). If it names Tecovas, stop. Then: `npx wrangler deploy`.
+**A merge goes live by itself.** Gabby's nightly run deploys what merged to `main` with a
+plain `wrangler deploy`. It takes only a Worker whose config is JSON and holds no database,
+which is why this one is `wrangler.jsonc` and has no `deploy` script.
 
-`account_id` is already filled in `wrangler.toml` (`759a850a…`, kevin@trimm.co).
+**By hand:** `npx wrangler whoami` must say `Kevin@trimm.co's Account` (if it names Tecovas,
+stop), then `npx wrangler deploy` in this folder. Secrets stay on the Worker. `npx wrangler
+rollback` puts the version before back, and a pasted secret is a version of its own: rolling
+back past a key renewal can bring the old key back, so check `github_key` on `/health` after
+the next run and paste the new key again if it did.
 
-**A routine redeploy is just those two commands** — `whoami`, then `deploy`. The
-numbered list below is FIRST-TIME setup: steps 1–4 were done on 2026-06-11 and are
-kept as the record of what this Worker needs in order to exist. **Step 0 is new
-(2026-09-03) and has not been done yet** — the verification code needs it.
+**Deploy before pasting a key,** when both wait: the nightly run takes a paste for the newest
+version and skips the merge, so that merge then needs a deploy by hand.
 
-0. **KV namespace (once, before the first deploy of the verification code):**
-   ```
-   env -u CLOUDFLARE_API_TOKEN npx wrangler kv namespace create DISPATCH_LOG
-   ```
-   Paste the id it prints into `wrangler.toml`'s `[[kv_namespaces]]` block, which
-   ships with a placeholder. This is a live-account write, so it is a Kevin step —
-   same as the `GH_PAT` secret below. The namespace holds only short-lived dispatch
-   receipts (3-day TTL) plus the two `meta:*` keys `/health` returns.
-1. **Deploy:** `env -u CLOUDFLARE_API_TOKEN wrangler deploy` (creates the Worker; it
-   no-ops safely until `GH_PAT` is set).
-2. **GitHub PAT (Kevin):** create a fine-grained PAT for `khglynn/list-maker` with
-   **Actions: Read and write**, then store it:
-   `env -u CLOUDFLARE_API_TOKEN wrangler secret put GH_PAT` (paste at the prompt).
-   - **Also set the Slack webhook** (recommended — makes a failed *trigger* alert,
-     not just a failed run): `env -u CLOUDFLARE_API_TOKEN wrangler secret put SLACK_WEBHOOK_URL`
-     (paste the same `#list-maker` webhook used by the GitHub workflows).
-3. **Verify:** set a one-off trigger token and hit the Worker once, then confirm a run
-   appears under the repo's Actions tab:
-   - `env -u CLOUDFLARE_API_TOKEN wrangler secret put TRIGGER_TOKEN` (paste any value)
-   - `curl "https://list-maker-cron.kevinhg.workers.dev/?token=<value>"`
-4. **Remove both `schedule:` blocks** from `.github/workflows/entities.yml` and
-   `.github/workflows/pipeline.yml` — the Worker is now the durable trigger (one
-   commit). *Done 2026-06-11; every workflow here is `workflow_dispatch`-only now.*
+What it needs to exist, all in place since September 2026:
+
+- **`GH_PAT`** (secret): the GitHub key, above.
+- **`DISPATCH_LOG`** (KV namespace, id in `wrangler.jsonc`): dispatch receipts with a 3-day
+  life, and the `meta:*` keys `/health` returns.
+- **`TRIGGER_TOKEN`** (secret, optional): turns on the manual trigger below.
+- **`SLACK_WEBHOOK_URL`** (secret, optional, not set): see "Where its messages go".
 
 ## Endpoints
 
@@ -119,8 +137,8 @@ Without `TRIGGER_TOKEN` the manual trigger returns 403 (the cron is unaffected).
 unset PAT is exactly the kind of outage it exists to stay legible through. A manual
 trigger records itself like any other dispatch, so it gets verified too.
 
-Right after a deploy, `/health` reports `last_fire: null` until the next 20:30 UTC
-cron. That is expected, not a failure.
+A field nothing has written yet is `null` until the next 20:30 UTC cron. That is expected,
+not a failure.
 
 ## Local test
 `env -u CLOUDFLARE_API_TOKEN wrangler dev`, then trigger a scheduled event.
