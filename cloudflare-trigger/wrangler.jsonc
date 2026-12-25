@@ -1,0 +1,19 @@
+{
+  "name": "list-maker-cron",
+  "main": "worker.js",
+  "compatibility_date": "2026-06-06",
+
+  // Kevin's PERSONAL (trimm) Cloudflare account, never Tecovas's.
+  "account_id": "759a850a3af3e2fbf1ab036e7eb2f231",
+
+  // ONE cron, 20:30 UTC daily; worker.js picks the day's workflows (dispatchesFor, tested).
+  // Workers Free allows 5 cron triggers per ACCOUNT, and other projects need slots.
+  // If a cron is ever added here: Cloudflare's day-of-week is 1=Sunday..7=Saturday, not
+  // standard cron's 0=Sunday. That mismatch cost six weeks of missed Mondays in 2026-06/07.
+  "triggers": { "crons": ["30 20 * * *"] },
+
+  // Where a dispatch is remembered long enough to ask what became of it. Two kinds of key:
+  // `dispatch:<workflow>:<iso>` (one per dispatch, 3-day TTL, deleted once judged) and the
+  // `meta:*` keys GET /health returns. A receipt drawer, not a database.
+  "kv_namespaces": [{ "binding": "DISPATCH_LOG", "id": "25cd703724ea440888f716e485cb6049" }]
+}

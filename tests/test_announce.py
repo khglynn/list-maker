@@ -610,6 +610,7 @@ def test_every_health_check_has_a_plain_words_guide(monkeypatch):
     monkeypatch.setattr(dh, "_one", lambda *a, **k: {})
     monkeypatch.setattr(dh, "feed_recent_dates", lambda cfg, limit=15: None)
     monkeypatch.setattr(dh, "feed_recent_episodes", lambda cfg, limit=15: None)
+    monkeypatch.setattr(dh, "_trigger_health", lambda: {})
     names = {r.name for r in dh.run_checks(conn=None, include_feed_check=True)}
     assert names, "no checks collected"
     assert names <= set(CHECK_GUIDES), sorted(names - set(CHECK_GUIDES))

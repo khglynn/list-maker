@@ -112,6 +112,12 @@ CHECK_GUIDES: dict[str, Guide] = {
         "the date in the line, then run pipeline/spotify_reauth.py where the Spotify keys are "
         "(spotify-bulk-actions-mcp/.env).",
     ),
+    "github_key_countdown": Guide(
+        "The GitHub key that starts every run ends soon, or its end date can't be read",
+        "GitHub ends a key on the date picked when it was made; runs still start until then.",
+        "the line above: a date means make the new key (cloudflare-trigger/README.md, \"Renewing the GitHub "
+        "key\"); a reason means the date is on github.com/settings/personal-access-tokens until that's fixed.",
+    ),
 }
 
 

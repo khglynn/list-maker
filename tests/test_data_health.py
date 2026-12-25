@@ -1948,10 +1948,10 @@ def test_the_sign_in_countdown_fails_three_weeks_out_with_its_own_name(monkeypat
     record_spotify_signin(date(2027, 6, 12))
 
     calm = check_spotify_signin(today=date(2027, 5, 1))
-    assert (calm.name, calm.status, calm.details) == ("spotify_signin_countdown", "pass", [])
+    assert (calm.name, calm.status) == ("spotify_signin_countdown", "pass")
     soon = check_spotify_signin(today=date(2027, 6, 2))
     assert soon.status == "fail" and "in 10 day(s), on 2027-06-12" in soon.summary
-    assert soon.details == [soon.summary]
+    assert soon.details == []  # the alert prints the summary and the details: said once
     assert "spotify_signin_countdown" in CHECK_GUIDES
 
 
@@ -1962,3 +1962,104 @@ def test_an_unstamped_sign_in_is_said_but_opens_no_issue(monkeypatch, tmp_path) 
     monkeypatch.setenv("ALERT_DETAILS_DIR", str(tmp_path))
     record_spotify_signin(None)
     assert check_spotify_signin().status == "warn"
+
+
+# --- the GitHub key that starts every run: its countdown, read live off the timer --------
+
+
+def _timer_says(monkeypatch, github_key) -> None:
+    import pipeline.data_health as dh
+
+    monkeypatch.setattr(dh, "_trigger_health", lambda: {"worker": "list-maker-cron", "github_key": github_key})
+
+
+# The two forms GitHub sends the date in (go-github's parseTokenExpiration reads both).
+@pytest.mark.parametrize("ends_at", ["2027-01-20 06:00:00 UTC", "2027-01-19 23:00:00 -0600"])
+def test_the_github_key_is_warned_about_at_21_days_and_not_at_22(monkeypatch, ends_at) -> None:
+    from pipeline.data_health import check_github_key
+
+    _timer_says(monkeypatch, {"read_at": "2026-12-29T20:30:02Z", "ends_at": ends_at})
+
+    calm = check_github_key(today=date(2026, 12, 29))
+    assert (calm.name, calm.status) == ("github_key_countdown", "pass")
+    assert "22 days left" in calm.summary
+
+    soon = check_github_key(today=date(2026, 12, 30))
+    assert soon.status == "fail" and "in 21 day(s), on 2027-01-20" in soon.summary
+
+
+def test_a_renewed_github_key_goes_quiet_by_itself(monkeypatch) -> None:
+    """The date is GitHub's, off the key in use: nothing in this repo changes at a renewal."""
+    from pipeline.data_health import check_github_key
+
+    _timer_says(monkeypatch, {"read_at": "2026-12-31T20:30:02Z", "ends_at": "2027-12-31 18:00:00 UTC"})
+    assert check_github_key(today=date(2026, 12, 31)).status == "pass"
+
+
+def test_an_unreadable_github_key_date_is_said_out_loud(monkeypatch) -> None:
+    """It fails, so it opens an issue: a warning reaches nobody, and the key would then
+    end unannounced. Each case says which of them it is."""
+    import requests
+
+    import pipeline.data_health as dh
+
+    def reason(github_key) -> str:
+        _timer_says(monkeypatch, github_key)
+        result = dh.check_github_key(today=date(2026, 12, 25))
+        assert result.status == "fail"
+        assert result.summary.startswith("Nobody would be warned before the GitHub key")
+        return result.summary
+
+    assert "no answer from GitHub on record" in reason(None)
+    assert "had no end date" in reason({"read_at": "2026-12-25T20:30:02Z", "ends_at": None})
+    assert "in a new form, 'next January'" in reason({"read_at": "2026-12-25T20:30:02Z", "ends_at": "next January"})
+
+    monkeypatch.setattr(dh, "_trigger_health", lambda: {"worker": "list-maker-cron"})
+    old_timer = dh.check_github_key()
+    assert old_timer.status == "fail" and "needs a deploy" in old_timer.summary
+
+    def unreachable():
+        raise requests.ConnectionError("no route")
+
+    monkeypatch.setattr(dh, "_trigger_health", unreachable)
+    silent_timer = dh.check_github_key()
+    assert silent_timer.status == "fail" and "didn't answer (no route)" in silent_timer.summary
+
+
+def test_one_dropped_request_to_the_timer_is_not_news(monkeypatch) -> None:
+    import requests
+
+    import pipeline.data_health as dh
+
+    class Answer:
+        def raise_for_status(self) -> None: ...
+
+        def json(self) -> dict:
+            return {"github_key": {"ends_at": "2028-01-01 00:00:00 UTC"}}
+
+    answers = [requests.ConnectionError("dropped"), Answer()]
+
+    def fake_get(url, timeout):
+        assert url == dh.TRIGGER_HEALTH_URL
+        answer = answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    monkeypatch.setattr(dh.requests, "get", fake_get)
+    monkeypatch.setattr(dh.time, "sleep", lambda seconds: None)
+    assert dh.check_github_key(today=date(2026, 12, 25)).status == "pass"
+    assert answers == []
+
+
+def test_the_renewal_steps_the_warning_links_to_exist() -> None:
+    """The warning's link is Kevin's one move: its heading must stay where it points."""
+    from pathlib import Path
+
+    from pipeline.data_health import GITHUB_KEY_HOWTO
+
+    page, anchor = GITHUB_KEY_HOWTO.rsplit("/blob/main/", 1)[1].split("#")
+    headings = [line.lstrip("# ").strip().lower().replace(" ", "-")
+                for line in (Path(__file__).resolve().parents[1] / page).read_text().splitlines()
+                if line.startswith("#")]
+    assert anchor in headings

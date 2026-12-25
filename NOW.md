@@ -2,6 +2,12 @@
 
 **Last updated:** 2026-12-24 · **Mode:** live (routine cron-driven operation since 2026-06-07; hardening on top)
 
+## 2026-12-24: the GitHub key that starts every run says when it ends
+- **What was wrong:** the key ends **2027-01-20**, and the notes said Slack would be told then. It wouldn't: the timer has no Slack secret, and with no key no run starts to say so.
+- **The fix:** the timer keeps the end date GitHub sends with every answer, and the daily run fails `github_key_countdown` 21 days out, or whenever the date can't be read. First due 2026-12-30.
+- **Still waiting:** Kevin's new key, two minutes (`cloudflare-trigger/README.md`, "Renewing the GitHub key"). `entities.yml`'s header comment still promises the Slack message; it goes with the next change to that file.
+- **On the way:** the timer's config is now `wrangler.jsonc`, the form the nightly deploy takes, so its merges go live by themselves.
+
 ## 2026-12-24: articles aren't adverts and keep their real dates; 20 songs go on again every run
 - **Articles (fixed for new saves):** 498 of 4,649 article mentions had been tagged as ads by a question written for podcasts, and every OpenAI post was dated the day it was saved. An article show now gets no ad verdict (`ShowConfig.has_ad_reads`), and a post takes its page's date, else the intake's, else OpenAI's feed (`import_blog.known_publish_date`). **Still waiting, Kevin's yes:** two backfills for the rows already stored. Their SQL is with Gabby, not in this repo.
 - **Switched On Pop's playlist (looked at, not fixed):** every logged run from 09-25 to 12-23 re-added the same number, 20, on top of the new songs: 440 copies in 22 runs. Spotify doesn't list those 20 under the ids we add, and it stopped sending the field that would say why (`linked_from`, [February 2026](https://developer.spotify.com/documentation/web-api/references/changes/february-2026)), so the sync has to remember what it added. That needs a small table, Kevin's yes. The next SOP run's log names the 20 and counts the copies (`sync_playlist.py`); `pipeline.yml` with `dry_run` does it without adding any.

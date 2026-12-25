@@ -27,8 +27,13 @@
 // with no signal — the downstream Slack alerts only fire once a workflow actually
 // RUNS. So a failed dispatch posts to Slack here, at the trigger, and each
 // workflow's dispatch is isolated: one failure never blocks the rest of the day's
-// fan-out. (Set the optional SLACK_WEBHOOK_URL secret to enable; without it,
-// failures still hit console.error.)
+// fan-out. (Only if the optional SLACK_WEBHOOK_URL secret is set. It isn't, as of
+// 2026-12-24, so failures only hit console.error.)
+//
+// That is why the PAT's end is announced BEFORE it comes: GitHub sends the end date
+// with every answer, this Worker keeps the last one (recordKeyEnd), and the daily
+// entities run reads it off /health and fails its own check three weeks ahead
+// (pipeline/data_health.py, check_github_key).
 //
 // A SUCCESSFUL dispatch used to be recorded nowhere, so success and forgetting were
 // the same code path — which is how 2026-08-06 (a run GitHub cancelled) and
@@ -50,12 +55,12 @@
 //   SLACK_WEBHOOK_URL (optional) Slack incoming webhook for trigger-failure alerts.
 //   TRIGGER_TOKEN     (optional) shared secret to enable the manual HTTP trigger.
 // Bindings:
-//   DISPATCH_LOG      (KV) dispatch records + the two meta:* keys /health reads.
+//   DISPATCH_LOG      (KV) dispatch records + the three meta:* keys /health reads.
 // See README.md for deploy steps.
 
 const REPO = "khglynn/list-maker";
 
-// The single cron string — MUST match wrangler.toml [triggers].crons.
+// The single cron string — MUST match wrangler.jsonc's triggers.crons.
 const DAILY_CRON = "30 20 * * *";
 
 // How old a dispatch record must be before its run can be judged. The longest job
@@ -422,6 +427,9 @@ async function runVerifyPass(env, now) {
   );
 }
 
+// Starts one workflow. Returns the PAT's end date exactly as GitHub's answer gave it
+// ("2027-01-20 06:00:00 UTC"), or null when the answer had none; throws if the
+// dispatch was refused.
 async function dispatch(env, workflow, inputs) {
   const body = { ref: "main" };
   if (inputs && Object.keys(inputs).length) body.inputs = inputs;
@@ -443,6 +451,7 @@ async function dispatch(env, workflow, inputs) {
     const text = await resp.text();
     throw new Error(`workflow_dispatch ${workflow} failed: ${resp.status} ${text}`);
   }
+  const keyEndsAt = resp.headers.get("github-authentication-token-expiration");
   // Recorded here rather than in scheduled() so the manual ?token= path — which is
   // the README's own deploy-verification step — gets checked too. Only successes
   // are recorded: a failed dispatch already alerted, and a record of it would
@@ -461,7 +470,7 @@ async function dispatch(env, workflow, inputs) {
   const dispatchedAt = new Date().toISOString();
   if (!env.DISPATCH_LOG) {
     console.error(`list-maker-cron: DISPATCH_LOG binding missing — skipped record ${workflow}`);
-    return;
+    return keyEndsAt;
   }
   try {
     await env.DISPATCH_LOG.put(
@@ -476,9 +485,21 @@ async function dispatch(env, workflow, inputs) {
         `the run started; it will NOT be verified on the next fire.\n${e.message}`
     );
   }
+  return keyEndsAt;
 }
 
-// GET /health — what an outside watcher reads. Two timestamps, no secrets, and it
+// What GitHub last said about when GH_PAT ends, for /health. A null is kept too: a new
+// key with no end date must not leave the old key's date standing.
+async function recordKeyEnd(env, endsAt) {
+  await withDispatchLog(env, "put meta:github_key", (kv) =>
+    kv.put(
+      "meta:github_key",
+      JSON.stringify({ read_at: new Date().toISOString(), ends_at: endsAt })
+    )
+  );
+}
+
+// GET /health — what an outside watcher reads. Dates and verdicts, no secrets, and it
 // can start no work, which is why it is safe to leave ungated (the same reasoning
 // fleet-watchdog documents for its own ungated status path). Always 200: this is a
 // data endpoint, and the staleness verdict belongs to the poller, which knows the
@@ -490,6 +511,7 @@ async function healthResponse(env) {
     worker: "list-maker-cron",
     last_fire: await read("meta:last_fire"),
     last_verify: await read("meta:last_verify"),
+    github_key: await read("meta:github_key"),
   };
   if (!env.DISPATCH_LOG) body.kv_error = "DISPATCH_LOG binding missing";
   else if (body.last_fire === null && body.last_verify === null) {
@@ -504,7 +526,7 @@ async function healthResponse(env) {
 }
 
 export default {
-  // Fired by the single daily cron in wrangler.toml.
+  // Fired by the single daily cron in wrangler.jsonc.
   async scheduled(event, env, ctx) {
     const now = new Date(event.scheduledTime);
     // FIRST, and before every guard below. last_fire is the one signal that has to
@@ -524,7 +546,7 @@ export default {
     }
     if (event.cron !== DAILY_CRON) {
       // A cron fired that this code doesn't know — config and code drifted.
-      ctx.waitUntil(notifyFailure(env, `unexpected cron "${event.cron}" — wrangler.toml and worker.js are out of sync`));
+      ctx.waitUntil(notifyFailure(env, `unexpected cron "${event.cron}" — wrangler.jsonc and worker.js are out of sync`));
       return;
     }
     const targets = dispatchesFor(now);
@@ -536,7 +558,12 @@ export default {
             notifyFailure(env, `dispatch ${t.workflow} failed — ${e.message}`)
           )
         )
-      )
+      ).then((ends) => {
+        // One write per fire: KV takes one a second per key. A failed dispatch leaves
+        // undefined here and says nothing about the key's end.
+        const answered = ends.filter((endsAt) => endsAt !== undefined);
+        if (answered.length) return recordKeyEnd(env, answered[0]);
+      })
     );
   },
 
@@ -567,7 +594,7 @@ export default {
       inputs.show_id = url.searchParams.get("show_id") || "all";
     }
     try {
-      await dispatch(env, workflow, inputs);
+      await recordKeyEnd(env, await dispatch(env, workflow, inputs));
       return new Response(`Dispatched ${workflow}\n`);
     } catch (e) {
       return new Response(`Error: ${e.message}\n`, { status: 502 });

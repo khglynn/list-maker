@@ -101,6 +101,8 @@ The pipeline runs automatically. The **durable trigger** is the Cloudflare Worke
 
 **Spotify sign-in (every 6 months):** Spotify ends a sign-in 180 days after it is made (since 2026-07-20; refreshing doesn't extend it). On a computer with the Spotify keys (`~/DevKev/personal/spotify-bulk-actions-mcp/.env`) and `gh` signed in, `cd pipeline && ./venv/bin/python spotify_reauth.py` signs in, updates the `SPOTIFY_CACHE_JSON` secret and starts both music runs. Three weeks before the next end, each music run's feed check fails `spotify_signin_countdown` (`data_health.check_spotify_signin`), which opens its own issue while the playlists still work.
 
+**GitHub key (once a year):** the timer starts every run with one GitHub key (`GH_PAT`). Its end date is GitHub's own, read by the timer each day and shown on its `/health`; three weeks before it, or whenever it can't be read, the daily run fails `github_key_countdown` (`data_health.check_github_key`). Making and pasting the new key is Kevin's, two minutes from a phone: `cloudflare-trigger/README.md`, "Renewing the GitHub key".
+
 See `pipeline/README.md` for orchestrator docs, `evals/README.md` for the eval harness, `cloudflare-trigger/README.md` for the trigger.
 
 ## Alerts in #list-maker
