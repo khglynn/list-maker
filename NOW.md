@@ -5,7 +5,7 @@
 ## 2026-12-24: the GitHub key that starts every run says when it ends
 - **What was wrong:** the key ends **2027-01-20**, and the notes said Slack would be told then. It wouldn't: the timer has no Slack secret, and with no key no run starts to say so.
 - **The fix:** the timer keeps the end date GitHub sends with every answer, and the daily run fails `github_key_countdown` 21 days out, or whenever the date can't be read. First due 2026-12-30.
-- **Still waiting:** Kevin's new key, two minutes (`cloudflare-trigger/README.md`, "Renewing the GitHub key"). `entities.yml`'s header comment still promises the Slack message; it goes with the next change to that file.
+- **Still waiting:** the timer's deploy, then Kevin's new key, in that order (two minutes: `cloudflare-trigger/README.md`, "Renewing the GitHub key"). Today's key is shared: it is also `GITHUB_HG_CLAUDE_TOKEN` in `~/.env`, so anything else using that stops on 2027-01-20 too, and this renewal doesn't cover it. `entities.yml`'s header comment still promises the Slack message; it goes with the next change to that file.
 - **On the way:** the timer's config is now `wrangler.jsonc`, the form the nightly deploy takes, so its merges go live by themselves.
 
 ## 2026-12-24: articles aren't adverts and keep their real dates; 20 songs go on again every run

@@ -21,9 +21,10 @@ that must match: `triggers.crons` in `wrangler.jsonc` and `DAILY_CRON` in `worke
 the Worker says so if they ever drift.
 
 **Where its messages go:** Slack, but only once its own `SLACK_WEBHOOK_URL` secret is set.
-It isn't (read 2026-12-24; why: `docs/alerts.md`), so today they reach its logs and
-`/health` only. What does get told is a failing check in the daily run, which is how the
-GitHub key's end is announced (next section).
+It isn't (read 2026-12-24; why: `docs/alerts.md`), so today they reach its logs only.
+`/health` adds how yesterday's started runs ended, but not a start GitHub refused: with a
+dead key it can look fine. What does get told is a failing check in the daily run, which is
+how the GitHub key's end is announced, while runs still start (next section).
 
 ## Renewing the GitHub key
 
@@ -105,8 +106,13 @@ plain `wrangler deploy`. It takes only a Worker whose config is JSON and holds n
 which is why this one is `wrangler.jsonc` and has no `deploy` script.
 
 **By hand:** `npx wrangler whoami` must say `Kevin@trimm.co's Account` (if it names Tecovas,
-stop), then `npx wrangler deploy` in this folder. `npx wrangler rollback` puts the version
-before back. Secrets and bindings stay on the Worker through both.
+stop), then `npx wrangler deploy` in this folder. Secrets stay on the Worker. `npx wrangler
+rollback` puts the version before back, and a pasted secret is a version of its own: rolling
+back past a key renewal can bring the old key back, so check `github_key` on `/health` after
+the next run and paste the new key again if it did.
+
+**Deploy before pasting a key,** when both wait: the nightly run takes a paste for the newest
+version and skips the merge, so that merge then needs a deploy by hand.
 
 What it needs to exist, all in place since September 2026:
 
@@ -131,8 +137,8 @@ Without `TRIGGER_TOKEN` the manual trigger returns 403 (the cron is unaffected).
 unset PAT is exactly the kind of outage it exists to stay legible through. A manual
 trigger records itself like any other dispatch, so it gets verified too.
 
-Right after a deploy, `/health` reports `last_fire: null` until the next 20:30 UTC
-cron. That is expected, not a failure.
+A field nothing has written yet is `null` until the next 20:30 UTC cron. That is expected,
+not a failure.
 
 ## Local test
 `env -u CLOUDFLARE_API_TOKEN wrangler dev`, then trigger a scheduled event.
