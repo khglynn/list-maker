@@ -2,26 +2,32 @@
 #
 # The actual merge rules live in one place for all of Kevin's repos:
 #   https://github.com/khglynn/repo-standards/blob/main/.github/workflows/dependabot-automerge.yml
-# Fixing a bug there fixes every repo at once. Copied here 2026-09-11 by `bin/enroll`.
+# Fixing a bug there fixes every repo at once. Copied here by `bin/enroll`.
 #
 # Install path in the repo being enrolled: .github/workflows/dependabot-automerge.yml
 #
-# Why `pull_request_target` and not `pull_request`: Dependabot's PRs run with a read-only
-# token and no access to secrets, so a `pull_request` workflow could not approve or merge
-# anything. `pull_request_target` runs in the BASE repo's context with write permission.
-# That is only safe because the called workflow never checks out the pull request's code —
-# do not add a checkout step to either file.
+# Why `pull_request`, and never `pull_request_target`: since 2026-12-02 GitHub refuses to start
+# a `pull_request_target` run in a public repo, so on that trigger this file does nothing. On
+# `pull_request`, Dependabot's own PRs get a read-only token that the `permissions:` block
+# below raises, which is all the shared rules need. A PR from a stranger's fork stays
+# read-only whatever this file (or their edited copy of it) asks for.
+# For a Dependabot PR this job can write, so neither file may ever check out or run the pull
+# request's code: do not add a checkout step to either one.
 
 name: dependabot-automerge
 
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
 
 permissions:
-  contents: write        # enable auto-merge, refresh a stale branch
+  contents: write        # enable auto-merge
   pull-requests: write   # approve, label, comment
   issues: write          # create the labels (labels are an Issues-API object)
+  # checks: read         # } uncomment BOTH only to turn on the failed-test watch
+  # statuses: read       # } (`watch-minutes` below); it cannot see test results without them
+  # The shared workflow runs with exactly what this block grants — it declares none of its
+  # own, because a called workflow that asks for a scope its caller withheld fails to start.
 
 jobs:
   automerge:
@@ -40,7 +46,16 @@ jobs:
     #   merge-method: merge            # squash (default) | merge | rebase
     #   require-ci: true               # never auto-merge on a branch with no required check. Leave true.
     #   stale-strategy: comment        # none (default) | comment — what to do with a PR that is behind main AND red
+    #   watch-minutes: 10              # 0 (default, off) | 1-15 — wait for the tests and label a failure dependabot-ci-failed.
+    #                                  # Turning it on takes three things: this line, the two permission lines above, and
+    #                                  # dependabot-ci-failed in this repo's verdict routine label filter. Costs ~2 private minutes per update PR.
     #   label-major: major-review-needed
     #   label-unparsed: dependabot-needs-human
     #   label-no-ci: no-ci-gate
     #   label-opted-out: dependabot-opted-out
+    #   label-ci-failed: dependabot-ci-failed
+    #   osv-scan: false                # on by default: stop when OSV knows the update adds a vulnerability or a malicious package.
+    #                                  # Turn off only where the scan cannot work, with the reason on the line.
+    #   label-osv: dependabot-osv-flagged
+    #   runner: my-runner-label        # private repos only, for a runner not named by KEVIN_RUNNER (which is read
+    #                                  # already). Empty (default): KEVIN_RUNNER, else ubuntu-latest. Public: always ubuntu-latest.
