@@ -512,26 +512,16 @@ def _headless(monkeypatch, headless: bool = True) -> None:
     monkeypatch.setattr(R.sys.stdin, "isatty", lambda: not headless, raising=False)
 
 
-def test_an_unattended_run_that_posts_requires_a_webhook(monkeypatch) -> None:
-    """An unset webhook must fail up front in CI, not after the whole week is judged.
-
-    common.post_slack logs and returns False when SLACK_WEBHOOK_URL is missing — by
-    design, "alerting must not break a pipeline run" — so nothing downstream would
-    notice. --ensure-log-schema posts nothing and stays exempt, which is what
-    blogs.yml's schema step (NOTION_TOKEN only) relies on.
-    """
+def test_an_unattended_run_needs_no_slack_address(monkeypatch) -> None:
+    """2026-12-26: Kevin retired the channel, so an unset address is Slack off on purpose.
+    (Until then a run in CI refused to start without one.)"""
     monkeypatch.setenv("NOTION_TOKEN", "tok")
     monkeypatch.setenv("FIRECRAWL_API_KEY", "fc")
     monkeypatch.setenv("OPENROUTER_API_KEY", "or")
     monkeypatch.delenv("SLACK_WEBHOOK_URL", raising=False)
     _headless(monkeypatch)
-    with pytest.raises(SystemExit) as exc:
-        R.require_secrets(R.parse_args([]))
-    assert "SLACK_WEBHOOK_URL" in str(exc.value)
-    with pytest.raises(SystemExit):
-        R.require_secrets(R.parse_args(["--overrides-only"]))
-    # the schema pass posts nothing, so it still runs on NOTION_TOKEN alone
-    assert R.require_secrets(R.parse_args(["--ensure-log-schema"]))[0] == "tok"
+    for args in ([], ["--overrides-only"], ["--ensure-log-schema"]):
+        assert R.require_secrets(R.parse_args(args))[0] == "tok"
 
 
 def test_a_terminal_run_does_not_demand_a_webhook(monkeypatch) -> None:

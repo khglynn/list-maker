@@ -659,11 +659,15 @@ class GitHub:
 
 
 def post_slack(text: str, webhook: Optional[str] = None) -> bool:
-    """Post to the SLACK_WEBHOOK_URL. Never raises; True only if Slack accepted it."""
+    """Post to the SLACK_WEBHOOK_URL. Never raises; False when a post that should have gone didn't.
+
+    With no address, Slack is off on purpose (Kevin retired the channel on 2026-12-26) and the
+    issue is the whole word: it opens, gets its weekly line and closes on recovery as before.
+    Answering False here would leave every recovered issue open until its "recovered" posted."""
     webhook = webhook if webhook is not None else os.getenv("SLACK_WEBHOOK_URL")
     if not webhook:
-        print("announce: no SLACK_WEBHOOK_URL; message not posted")
-        return False
+        print("announce: Slack is off (no SLACK_WEBHOOK_URL); the issues carry this")
+        return True
     req = urllib.request.Request(
         webhook, data=json.dumps({"text": text}).encode(), method="POST",
         headers={"Content-Type": "application/json"},
@@ -841,13 +845,12 @@ def announce(
                 write(f"comment on #{a.number} (failing again)", lambda a=a, s=speak: gh.comment(
                     a.number, f"Failing again on {today.isoformat()}, after it was said to have "
                               f"recovered on {a.last_posted.isoformat()}. Treated as the same problem"
-                              + (": Slack was told." if s else
-                                 "; the next Slack word on it is the weekly one.")
+                              + ("." if s else "; the next word on it is the weekly one.")
                               + f" Latest run: {run_url}"))
             elif speak:
                 write(f"comment on #{a.number}", lambda a=a: gh.comment(
                     a.number, f"Still failing on {today.isoformat()} — {_days((today - a.since).days)} "
-                              f"since {a.since.isoformat()}. Slack was reminded. Latest run: {run_url}"))
+                              f"since {a.since.isoformat()}. The weekly word. Latest run: {run_url}"))
         elif k == "unchecked":
             if posted:
                 # After the weekly word, the last thing Slack heard is that it isn't fixed.
@@ -855,7 +858,7 @@ def announce(
                      f"refresh #{a.number} (reminder: couldn't check)")
                 write(f"comment on #{a.number}", lambda a=a, r=item.reason: gh.comment(
                     a.number, f"Still open on {today.isoformat()}; couldn't check today ({r}). "
-                              f"Slack was reminded. Latest run: {run_url}"))
+                              f"The weekly word. Latest run: {run_url}"))
         elif k in ("quiet_pass", "confirming"):
             speak = k == "confirming" and posted
             edit(item, next_state(f, a, today, result="P", green=item.green, run_number=run_number,

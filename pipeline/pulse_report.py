@@ -12,13 +12,14 @@ regular "here's the state, and the green is earned" digest. Three jobs:
   2. A heartbeat: if the pulse stops arriving, the trigger (Cloudflare Worker) is down.
   3. Honest: a "behind the feed" or "couldn't verify" never shows as green.
 
-Always posts unless --dry-run, and FAILS (exit non-zero) if it can't post — a silently
-unposted heartbeat would defeat "no pulse = trigger down".
+Posts unless --dry-run or Slack is off (no SLACK_WEBHOOK_URL: then it is only printed), and
+FAILS (exit non-zero) when an address is set and the post doesn't go.
 """
 
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -328,15 +329,16 @@ def main() -> None:
     digest = build_digest(shows, totals, checks, intake)
     print(digest)
     if not args.dry_run:
-        # The pulse IS the heartbeat — a "success" that didn't actually post would make a
-        # silently-broken webhook look healthy, defeating "no pulse = trigger down".
+        # While Slack is on, a "success" that didn't actually post would make a
+        # silently-broken webhook look healthy. With no address it is off on purpose, and
+        # the digest above is in the run's log.
         if not post_slack(digest):
             print(
-                "ERROR: pulse digest could not be posted to Slack — is SLACK_WEBHOOK_URL set?",
+                "ERROR: pulse digest could not be posted to Slack — is SLACK_WEBHOOK_URL still valid?",
                 file=sys.stderr,
             )
             sys.exit(1)
-        print("\n[posted to Slack]")
+        print("\n[posted to Slack]" if os.getenv("SLACK_WEBHOOK_URL") else "\n[Slack is off]")
 
 
 if __name__ == "__main__":

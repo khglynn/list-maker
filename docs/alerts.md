@@ -1,4 +1,6 @@
-# Alerts — what each Slack message in #list-maker means
+# Alerts — what each message means
+
+*Slack is on its way out (2026-12-26). Kevin retired the channel these went to, and once the `SLACK_WEBHOOK_URL` secret is deleted none of them is posted: with no address, Slack is off on purpose and nothing fails for it. The issues below carry every failure and recovery, Gabby's 06:30 check reads them each morning and starts a fixer, and her site shows them with this project. The intake line and the pulse stay in their run's log. An address that is set and refuses a post still fails the run.*
 
 *Moved here from the root `AGENTS.md` on 2026-11-13 (Harness 2027 tidy), unchanged, so the root file stays small enough for Codex to read whole; the root keeps the rule and a pointer. Written 2026-09-23, simplified 2026-09-24.*
 
