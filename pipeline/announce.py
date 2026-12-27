@@ -604,7 +604,7 @@ def issue_body(ctx: "RunContext", finding: Finding, state: dict, today: date, ru
         f"**recent runs (oldest first, F = failed):** `{state['history'] or '-'}`{shows} · "
         f"**latest run:** {run_url}",
         "",
-        "_Kept by `pipeline/announce.py`. Slack hears about this when it starts, at most once "
+        "_Kept by `pipeline/announce.py`. This is said when it starts, at most once "
         f"every {REMIND_AFTER_DAYS} days while it lasts (even on days it can't be checked), "
         "and once when it has recovered — this issue then closes itself, and reopens if it "
         f"fails again within {REMIND_AFTER_DAYS} days. A hidden comment at the top of this "
@@ -737,8 +737,11 @@ def announce(
             return None, False
         message = render_slack(ctx, items, today, run_url, new_issues or {}, notes, state_note, fallback)
         posted = False if dry_run else post(message)
-        actions.append(("would post" if dry_run else ("posted" if posted else "Slack post FAILED"))
-                       + " one Slack message")
+        if not dry_run and posted and not os.getenv("SLACK_WEBHOOK_URL"):
+            actions.append("Slack is off: the message is only here")
+        else:
+            actions.append(("would post" if dry_run else ("posted" if posted else "Slack post FAILED"))
+                           + " one Slack message")
         return message, posted
 
     # 0. A manual scope no schedule re-checks (pipeline.yml show_id all or 3): say what

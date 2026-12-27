@@ -508,10 +508,6 @@ def test_overrides_only_needs_no_scrape_or_judge_keys(monkeypatch) -> None:
     assert R.require_secrets(R.parse_args(["--overrides-only"]))[0] == "tok"
 
 
-def _headless(monkeypatch, headless: bool = True) -> None:
-    monkeypatch.setattr(R.sys.stdin, "isatty", lambda: not headless, raising=False)
-
-
 def test_an_unattended_run_needs_no_slack_address(monkeypatch) -> None:
     """2026-12-26: Kevin retired the channel, so an unset address is Slack off on purpose.
     (Until then a run in CI refused to start without one.)"""
@@ -519,22 +515,8 @@ def test_an_unattended_run_needs_no_slack_address(monkeypatch) -> None:
     monkeypatch.setenv("FIRECRAWL_API_KEY", "fc")
     monkeypatch.setenv("OPENROUTER_API_KEY", "or")
     monkeypatch.delenv("SLACK_WEBHOOK_URL", raising=False)
-    _headless(monkeypatch)
     for args in ([], ["--overrides-only"], ["--ensure-log-schema"]):
         assert R.require_secrets(R.parse_args(args))[0] == "tok"
-
-
-def test_a_terminal_run_does_not_demand_a_webhook(monkeypatch) -> None:
-    """Kevin has no SLACK_WEBHOOK_URL in ~/.env or .env.local (checked 2026-09-02), and
-    the runbook documents three hand-run commands. Refusing to start would break all
-    three to guard a post whose failure the run already catches on the way out — the
-    same headless/interactive split common.ensure_spotify_token makes."""
-    monkeypatch.setenv("NOTION_TOKEN", "tok")
-    monkeypatch.setenv("FIRECRAWL_API_KEY", "fc")
-    monkeypatch.setenv("OPENROUTER_API_KEY", "or")
-    monkeypatch.delenv("SLACK_WEBHOOK_URL", raising=False)
-    _headless(monkeypatch, headless=False)
-    assert R.require_secrets(R.parse_args([]))[0] == "tok"
 
 
 def test_a_dry_run_needs_no_secrets(monkeypatch) -> None:

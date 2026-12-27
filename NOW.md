@@ -3,8 +3,8 @@
 **Last updated:** 2026-12-26 · **Mode:** live (routine cron-driven operation since 2026-06-07; hardening on top)
 
 ## 2026-12-26: list-maker runs without Slack
-- **Why:** Kevin retired #gaberts, where its messages went. Three things broke without the address: the weekly intake wouldn't start, the pulse failed, and a failure's issue never closed, since it waited for its "recovered" to be posted.
-- **Now:** no `SLACK_WEBHOOK_URL` means Slack is off on purpose. The issues say everything and Gabby's 06:30 check reads them (`docs/alerts.md`).
+- **Why:** Kevin, of #gaberts, where its messages go: "Retire it". Three things broke without the address: the weekly intake wouldn't start, the pulse failed, and a failure's issue never closed, since it waited for its "recovered" to be posted.
+- **Now:** no `SLACK_WEBHOOK_URL` means Slack is off on purpose. Gabby's 06:30 check reads the issues and each scheduled run's result (`docs/alerts.md` says which failure leaves which).
 - **Still waiting:** Kevin deleting the `SLACK_WEBHOOK_URL` Actions secret, once this is merged.
 
 ## 2026-12-24: the GitHub key that starts every run says when it ends

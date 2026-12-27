@@ -1,6 +1,10 @@
 # Alerts — what each message means
 
-*Slack is on its way out (2026-12-26). Kevin retired the channel these went to, and once the `SLACK_WEBHOOK_URL` secret is deleted none of them is posted: with no address, Slack is off on purpose and nothing fails for it. The issues below carry every failure and recovery, Gabby's 06:30 check reads them each morning and starts a fixer, and her site shows them with this project. The intake line and the pulse stay in their run's log. An address that is set and refuses a post still fails the run.*
+*Slack is on its way out. Kevin, 2026-12-26, of #gaberts, the channel these go to: "Retire it". Once the `SLACK_WEBHOOK_URL` secret is deleted none of them is posted: with no address, Slack is off on purpose and nothing fails for it, while an address that is set and refuses a post still fails the run. What says a failure then:*
+- *The entities, music and intake runs: each failing check's issue, below, which opens, gets its weekly word and closes on recovery as before.*
+- *The two weekly evals, the pulse, a manual music run for `all` or show 3, and a crash of the alert step itself: no issue, only a red run and its log.*
+- *Gabby's 06:30 check reads both, the open issues and each scheduled workflow's last run, and starts a fixer (`AGENTS.md`, "Gabby owns this"). Nobody reads a manual run but whoever started it.*
+- *The intake's weekly line and the pulse: their run's log.*
 
 *Moved here from the root `AGENTS.md` on 2026-11-13 (Harness 2027 tidy), unchanged, so the root file stays small enough for Codex to read whole; the root keeps the rule and a pointer. Written 2026-09-23, simplified 2026-09-24.*
 

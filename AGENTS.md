@@ -105,11 +105,11 @@ The pipeline runs automatically. The **durable trigger** is the Cloudflare Worke
 
 See `pipeline/README.md` for orchestrator docs, `evals/README.md` for the eval harness, `cloudflare-trigger/README.md` for the trigger.
 
-## Alerts in #list-maker
+## Alerts
 
 **The rule for failures:** say it when a check starts failing (or the set of failing checks changes), again **every 7 days** while it is still unfixed, and **once on recovery**. Never daily. Kevin's standard: a check that talks every day trains its reader to ignore it; one that talks only once can't tell him a problem was never fixed. `pipeline/announce.py` carries it, and each failing check keeps one GitHub issue (label `pipeline-failure`) that closes itself on recovery.
 
-What each Slack message means, the first move for each, the known trade-offs and where to change a threshold or its words: `docs/alerts.md`. Read it before touching `announce.py`, `data_health.py` or `alert_guides.py`, or when a message needs explaining.
+Slack is on its way out (Kevin, 2026-12-26, of #gaberts, the channel these have posted in since November: "Retire it"). With no `SLACK_WEBHOOK_URL`, Slack is off on purpose: `post_slack` says True, the issues keep every word above, and nothing fails for want of a post. What each message means, the first move for each, the known trade-offs and where to change a threshold or its words: `docs/alerts.md`. Read it before touching `announce.py`, `data_health.py` or `alert_guides.py`, or when a message needs explaining.
 
 ## Gabby owns this (watching since 2026-11-06, owning since 2026-11-24)
 
@@ -117,7 +117,7 @@ What each Slack message means, the first move for each, the known trade-offs and
 
 Kevin, 2026-11-06, in his Slack DM with Gabby: "That list automation should live here too", and that the always-on Air should "keep an eye on all our automated pipes". The jobs stay where they are (the Cloudflare cron, GitHub Actions, Neon, Notion); Gabby on the Air is the one who knows whether they ran, runs them and fixes them. Why: from 2026-09-29 the daily entities run was red on one check (issue #68) and its only word went to `#list-maker`, which nobody read.
 
-- **How she hears.** Her 06:30 morning check reads this repo's open `pipeline-failure` issues (one per check that keeps failing, as above), each dispatched workflow's last run against the rhythm the Worker gives it (`cloudflare-trigger/worker.js` is the one source for that), since a cron that stops firing files no issue, and a failed last run, the eval's only word there since it files no issue. A change is a quiet line in her log channel and one line on her own work list, which her morning roundup picks up; Kevin hears only what needs him. `#list-maker` keeps getting the messages in `docs/alerts.md`.
+- **How she hears.** Her 06:30 morning check reads this repo's open `pipeline-failure` issues (one per check that keeps failing, as above), each dispatched workflow's last run against the rhythm the Worker gives it (`cloudflare-trigger/worker.js` is the one source for that), since a cron that stops firing files no issue, and a failed last run, the eval's only word there since it files no issue. A change is a quiet line in her log channel and one line on her own work list, which her morning roundup picks up; Kevin hears only what needs him. The messages in `docs/alerts.md` go to Slack only while its address is set (above); her site shows a job that stopped, and one that works again, with this project.
 - **Checking by hand.** `gh issue list -R khglynn/list-maker --label pipeline-failure --state open` and `gh run list -R khglynn/list-maker --limit 10`; a failed run's checks: `gh run view <id> -R khglynn/list-maker --log | grep -E '\[(FAIL|WARN)\]' -A3`, or read the "Data health check" step.
 - **Running one.** On his ask, or to check her own fix: `gh workflow run entities.yml -R khglynn/list-maker` (or `pipeline.yml` with `-f show_id=...`, `blogs.yml`). A real run can spend a little OpenAI, OpenRouter and Firecrawl credit as well as Actions minutes. `pipeline.yml` and `blogs.yml` take `-f dry_run=true`, a preview that writes nothing; `entities.yml`'s `dry_run` previews extraction, but its Notion transcript sync step still runs for real.
 - **Fixing.** A worktree and a PR, as any change here; a data fix is a numbered file in `pipeline/scrapers/ai_daily/sql/` that Kevin pastes, into Neon's SQL editor or through `pipeline/apply_sql.py` on a computer with the keys (her Neon connector only reads).
