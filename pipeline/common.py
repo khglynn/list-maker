@@ -35,14 +35,16 @@ def get_logger(name: str) -> logging.Logger:
 def post_slack(text: str) -> bool:
     """Post a message to Slack via the SLACK_WEBHOOK_URL env var.
 
-    No-op (logged) when the webhook isn't set, and never raises — alerting must
-    not break a pipeline run. Returns True if Slack accepted the message.
+    With no webhook set, Slack is off on purpose (Kevin retired the channel these
+    went to on 2026-12-26): the message goes to the run's log and nothing is owed,
+    so this returns True. False means a post that should have gone didn't. Never
+    raises — alerting must not break a pipeline run.
     """
     url = os.getenv("SLACK_WEBHOOK_URL")
     logger = get_logger("pipeline.slack")
     if not url:
-        logger.info("Slack alert (no SLACK_WEBHOOK_URL): %s", text)
-        return False
+        logger.info("Slack is off (no SLACK_WEBHOOK_URL): %s", text)
+        return True
     try:
         import requests
 

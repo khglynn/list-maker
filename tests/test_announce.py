@@ -703,6 +703,22 @@ def test_a_crash_in_the_announcer_is_loud(monkeypatch):
     assert "alert step itself crashed" in slack.messages[0]
 
 
+def test_with_slack_off_an_issue_still_opens_and_closes_on_recovery(monkeypatch):
+    """2026-12-26: Kevin retired the channel. Answering "not posted" kept every recovered issue
+    open for good, and Gabby's morning check reads the open ones. Each word is on the issue,
+    the weekly one on a passing day included: with Slack off there is nowhere else to see it."""
+    monkeypatch.delenv("SLACK_WEBHOOK_URL", raising=False)
+    gh, off = FakeGitHub(), announce.post_slack
+    _run(gh, off, _entities([AI_DAILY_BEHIND]), SEP22)
+    assert gh.issues[101]["state"] == "open" and gh.comments == []
+    for n in (7, 8):   # two green runs in a row, the first on the day the weekly word is due
+        _run(gh, off, _green("import_caught_up_to_feed"), SEP22 + timedelta(days=n))
+    assert len(gh.issues) == 1 and gh.issues[101]["state"] == "closed"
+    weekly, recovered = (body for _, body in gh.comments)
+    assert "Passing on 2026-09-29" in weekly and "1 more green run in a row" in weekly
+    assert "Recovered on 2026-09-30" in recovered
+
+
 # ── round 3: flapping, reopening, and the paths that must never go silent ──────────────
 
 def _day_after(n: int) -> date:

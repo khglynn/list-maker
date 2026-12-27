@@ -1,10 +1,21 @@
-# Alerts — what each Slack message in #list-maker means
+# Alerts — what each message means
+
+**Slack on or off.** Kevin retired #gaberts, the channel these messages go to, on 2026-12-26 ("Retire it"), so Slack is optional:
+- **No `SLACK_WEBHOOK_URL`:** Slack is off on purpose. None of the messages below is posted, and nothing fails for it.
+- **An address that refuses a post:** the pulse and the intake fail their run. The alert step (the last one of the daily, music and intake runs) doesn't: it only writes "Slack post FAILED" in the run's summary, and a recovered issue stays open until a post lands. So the secret is deleted before the channel is archived, never after.
+
+**What says a failure without Slack:**
+- **The daily, music and intake runs:** each failing check's issue, below, which opens, gets its weekly word and closes on recovery either way.
+- **The two weekly evals, the pulse, a manual music run for `all` or show 3, and a crash of the alert step itself:** no issue, only a red run and its log.
+- **Gabby's 06:30 check** reads both: the open issues, and the newest run of each workflow the timer starts, one started by hand included. What's broken goes on her list with a fixer (`AGENTS.md`, "How she hears").
+
+The intake's weekly line and the pulse aren't failures: with Slack off they are in their run's log.
 
 *Moved here from the root `AGENTS.md` on 2026-11-13 (Harness 2027 tidy), unchanged, so the root file stays small enough for Codex to read whole; the root keeps the rule and a pointer. Written 2026-09-23, simplified 2026-09-24.*
 
 **The rule for failures:** say it when a check starts failing (or the set of failing checks changes), again **every 7 days** while it is still unfixed, and **once on recovery**. Never daily. Kevin's standard: a check that talks every day trains its reader to ignore it; one that talks only once can't tell him a problem was never fixed.
 
-**One invariant carries it** (`pipeline/announce.py`, simplified 2026-09-24). For each check or step, a Slack post is only ever one of:
+**One invariant carries it** (`pipeline/announce.py`, simplified 2026-09-24). For each check or step, a message is only ever one of:
 1. **its first failure** ("N new problem(s)"), which also opens its own GitHub issue;
 2. **the weekly word**: every open issue whose last post is 7 or more days old gets one, whatever today's result — "still failing since Sep 22 (8 days)", "failing again" if it relapsed after "recovered", "couldn't check today" when the run didn't get to it (a skipped step, a feed that didn't answer), or "passing, confirming recovery" when it's green but not yet verified. An open problem never goes silent;
 3. **a verified recovery**, and only if the last thing said was "failing": two green runs in a row (consecutive runs of the workflow) for the daily entities run, the first green run for the weekly and twice-weekly workflows. A show the feed check couldn't see stays counted as failing until it's seen passing.
@@ -26,7 +37,7 @@ What follows from that:
 | :white_check_mark: `… — recovered` | same | Verified: two green runs in a row (daily), or the first green run (weekly) | Its issue is closed. Nothing to do |
 | :warning: `… — the alert step itself crashed` | same | `announce.py` raised | The run's result wasn't announced; read the Announce step's log |
 | :inbox_tray: `list-maker intake [all]: judged …` | `pipeline/run_intake.py` (`blogs.yml`) | Every Monday, even a quiet week | Not an alert: the week's intake report |
-| :bar_chart: `list-maker pulse` | `pipeline/pulse_report.py`, the `pulse` job in `entities.yml` | 1st and 15th | The positive heartbeat. If one doesn't arrive, the trigger or the pulse is broken. `pulse FAILED` comes from `pulse.yml` |
+| :bar_chart: `list-maker pulse` | `pipeline/pulse_report.py`, the `pulse` job in `entities.yml` | 1st and 15th | The positive heartbeat. While Slack is on, one that doesn't arrive means the trigger or the pulse is broken; with it off, that shows as a daily run that stopped or failed, which Gabby's check reads. `pulse FAILED` comes from `pulse.yml` |
 | :rotating_light: `DB preflight failed` | `pipeline/db_preflight.py` | Only in `eval.yml` / `pulse.yml`; elsewhere it's folded into the announce message | The runner couldn't reach Neon; usually that runner's network, and the next run heals it |
 | :rotating_light: `extraction eval FAILED` / `intake judge eval FAILED` | `eval.yml` (+ `evals/*/run_eval.py`) | Monday eval breaches a quality floor | Not yet on the announce step, so it can still post twice |
 | `list-maker: <workflow> failed` / `cron trigger FAILED` / `dispatches could not be checked` | `cloudflare-trigger/worker.js` | Next day, about yesterday's dispatches | Only if the Worker's own `SLACK_WEBHOOK_URL` secret is set, and it isn't (read 2026-12-24) |

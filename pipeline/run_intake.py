@@ -589,16 +589,8 @@ def require_secrets(args: argparse.Namespace) -> tuple[str, Optional[str], Optio
     needed: list[tuple[str, Optional[str]]] = []
     if not args.dry_run:
         needed.append(("NOTION_TOKEN", token))
-    # Every mode that POSTS needs a webhook, and an unset one is a silent no-op on the
-    # happy path (common.post_slack logs and returns False by design) — so an
-    # unattended run would judge the whole week before anything noticed nobody was
-    # told. Demanded up front only when headless, mirroring common.ensure_spotify_token:
-    # CI is where the Slack line IS the deliverable, while a terminal run is a human
-    # watching the output who does not need a webhook to read it. Either way the
-    # post-run return check below still fails the run if the post doesn't land.
-    # --ensure-log-schema posts nothing, so it is exempt along with --dry-run.
-    if not (args.dry_run or args.ensure_log_schema) and not sys.stdin.isatty():
-        needed.append(("SLACK_WEBHOOK_URL", os.getenv("SLACK_WEBHOOK_URL")))
+    # No Slack address is asked for: without one Slack is off on purpose
+    # (common.post_slack), and the weekly line is in the run's log.
     # Only the mode that actually judges needs the judge key. blogs.yml runs
     # --ensure-log-schema as its own step with NOTION_TOKEN alone, and --overrides-only
     # ingests through save_item. FIRECRAWL_API_KEY is optional everywhere: it is the
@@ -820,10 +812,9 @@ def run(args: argparse.Namespace, conn, token: str, firecrawl_key: Optional[str]
     if ingested_count and not sync_ingested():
         failures += 1
 
-    # The weekly line IS this job's deliverable — Neon and Notion are where the data
-    # lives, but the Slack post is the only thing that reaches Kevin unprompted. A post
-    # that didn't land is a week he never heard about, so it fails the run and
-    # blogs.yml's announce step reports it. Same call the pulse makes for its heartbeat.
+    # The weekly line goes to Slack while an address is set. One that is set and didn't
+    # take the post fails the run, and blogs.yml's announce step reports it. Same call
+    # the pulse makes for its heartbeat.
     counts, saved_titles, held_titles = read_report(conn, started, with_titles=True)
     if not post_slack(weekly_line(
         counts, saved_titles, held_titles,
@@ -831,7 +822,7 @@ def run(args: argparse.Namespace, conn, token: str, firecrawl_key: Optional[str]
         sources_label=args.sources, ingest_backlog=ingest_backlog,
     )):
         log.error("the weekly intake line could not be posted to Slack — "
-                  "is SLACK_WEBHOOK_URL set and valid?")
+                  "is SLACK_WEBHOOK_URL still valid?")
         failures += 1
     return failures
 

@@ -604,7 +604,7 @@ def issue_body(ctx: "RunContext", finding: Finding, state: dict, today: date, ru
         f"**recent runs (oldest first, F = failed):** `{state['history'] or '-'}`{shows} · "
         f"**latest run:** {run_url}",
         "",
-        "_Kept by `pipeline/announce.py`. Slack hears about this when it starts, at most once "
+        "_Kept by `pipeline/announce.py`. This is said when it starts, at most once "
         f"every {REMIND_AFTER_DAYS} days while it lasts (even on days it can't be checked), "
         "and once when it has recovered — this issue then closes itself, and reopens if it "
         f"fails again within {REMIND_AFTER_DAYS} days. A hidden comment at the top of this "
@@ -659,11 +659,15 @@ class GitHub:
 
 
 def post_slack(text: str, webhook: Optional[str] = None) -> bool:
-    """Post to the SLACK_WEBHOOK_URL. Never raises; True only if Slack accepted it."""
+    """Post to the SLACK_WEBHOOK_URL. Never raises; False when a post that should have gone didn't.
+
+    With no address, Slack is off on purpose (Kevin retired the channel on 2026-12-26) and
+    nothing is owed, so this answers True. False would leave every recovered issue open,
+    waiting for its "recovered" to post."""
     webhook = webhook if webhook is not None else os.getenv("SLACK_WEBHOOK_URL")
     if not webhook:
-        print("announce: no SLACK_WEBHOOK_URL; message not posted")
-        return False
+        print("announce: Slack is off (no SLACK_WEBHOOK_URL); nothing posted")
+        return True
     req = urllib.request.Request(
         webhook, data=json.dumps({"text": text}).encode(), method="POST",
         headers={"Content-Type": "application/json"},
@@ -733,8 +737,11 @@ def announce(
             return None, False
         message = render_slack(ctx, items, today, run_url, new_issues or {}, notes, state_note, fallback)
         posted = False if dry_run else post(message)
-        actions.append(("would post" if dry_run else ("posted" if posted else "Slack post FAILED"))
-                       + " one Slack message")
+        if not dry_run and posted and not os.getenv("SLACK_WEBHOOK_URL"):
+            actions.append("Slack is off: the message is below, not posted")
+        else:
+            actions.append(("would post" if dry_run else ("posted" if posted else "Slack post FAILED"))
+                           + " one Slack message")
         return message, posted
 
     # 0. A manual scope no schedule re-checks (pipeline.yml show_id all or 3): say what
@@ -841,13 +848,12 @@ def announce(
                 write(f"comment on #{a.number} (failing again)", lambda a=a, s=speak: gh.comment(
                     a.number, f"Failing again on {today.isoformat()}, after it was said to have "
                               f"recovered on {a.last_posted.isoformat()}. Treated as the same problem"
-                              + (": Slack was told." if s else
-                                 "; the next Slack word on it is the weekly one.")
+                              + ("." if s else "; the next word on it is the weekly one.")
                               + f" Latest run: {run_url}"))
             elif speak:
                 write(f"comment on #{a.number}", lambda a=a: gh.comment(
                     a.number, f"Still failing on {today.isoformat()} — {_days((today - a.since).days)} "
-                              f"since {a.since.isoformat()}. Slack was reminded. Latest run: {run_url}"))
+                              f"since {a.since.isoformat()}. The weekly word. Latest run: {run_url}"))
         elif k == "unchecked":
             if posted:
                 # After the weekly word, the last thing Slack heard is that it isn't fixed.
@@ -855,12 +861,18 @@ def announce(
                      f"refresh #{a.number} (reminder: couldn't check)")
                 write(f"comment on #{a.number}", lambda a=a, r=item.reason: gh.comment(
                     a.number, f"Still open on {today.isoformat()}; couldn't check today ({r}). "
-                              f"Slack was reminded. Latest run: {run_url}"))
+                              f"The weekly word. Latest run: {run_url}"))
         elif k in ("quiet_pass", "confirming"):
             speak = k == "confirming" and posted
             edit(item, next_state(f, a, today, result="P", green=item.green, run_number=run_number,
                                   posted=speak, said="failing" if speak else None),
                  f"refresh #{a.number} ({'passing; confirming recovery, said' if speak else 'passing'})")
+            if speak:
+                more = item.need - item.green
+                write(f"comment on #{a.number} (confirming recovery)", lambda a=a, m=more: gh.comment(
+                    a.number, f"Passing on {today.isoformat()}, not yet confirmed as recovered: {m} more "
+                              f"green run{'s' if m != 1 else ''} in a row to go. The weekly word. "
+                              f"Latest run: {run_url}"))
         elif k == "quiet_close":
             edit(item, next_state(f, a, today, result="P", green=item.green, run_number=run_number),
                  f"close #{a.number} (recovered again; already said)", state="closed",
