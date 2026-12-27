@@ -1,6 +1,6 @@
 # NOW — list-maker
 
-**Last updated:** 2026-12-24 · **Mode:** live (routine cron-driven operation since 2026-06-07; hardening on top)
+**Last updated:** 2026-12-26 · **Mode:** live (routine cron-driven operation since 2026-06-07; hardening on top)
 
 ## 2026-12-24: the GitHub key that starts every run says when it ends
 - **What was wrong:** the key ends **2027-01-20**, and the notes said Slack would be told then. It wouldn't: the timer has no Slack secret, and with no key no run starts to say so.
@@ -13,7 +13,7 @@
 - **Switched On Pop's playlist (looked at, not fixed):** every logged run from 09-25 to 12-23 re-added the same number, 20, on top of the new songs: 440 copies in 22 runs. Spotify doesn't list those 20 under the ids we add, and it stopped sending the field that would say why (`linked_from`, [February 2026](https://developer.spotify.com/documentation/web-api/references/changes/february-2026)), so the sync has to remember what it added. That needs a small table, Kevin's yes. The next SOP run's log names the 20 and counts the copies (`sync_playlist.py`); `pipeline.yml` with `dry_run` does it without adding any.
 
 ## 2026-12-23: one post stored twice, and an eval that failed on one unread page
-- **Daily run, red since 12-15 (issue #101):** Anthropic moved its posts to `/research/<slug>`, so a post saved 10-19 (episode 12155) was stored again on 12-14 under its new address (15398). `import_blog.find_moved_post` now recognises a moved post (same show, same title, nearly the same text) and gives the first episode the new address. **Still waiting:** `sql/015`, which merges the stored pair; the daily run stays red until it runs.
+- **Daily run, red since 12-15 (issue #101):** Anthropic moved its posts to `/research/<slug>`, so a post saved 10-19 (episode 12155) was stored again on 12-14 under its new address (15398). `import_blog.find_moved_post` now recognises a moved post (same show, same title, nearly the same text) and gives the first episode the new address. **Still waiting:** `sql/015`, which merges the stored pair. Kevin said yes ("Yes, remove the extra copy", tapped on his Gabby site by 12-26) and it is his paste into Neon's SQL editor (nothing of Gabby's can write there); the daily run stays red until then.
 - **Monday eval, red 12-21:** Firecrawl rate-limited one page of 75 and its site refused a plain request. The reader now waits out a 429 (5 s, then 10 s), and the eval leaves an unreadable page out of the scores, as it does a dead link, failing only when over 10% of the set is missing. Next proof: the Monday 12-28 run.
 
 ## 2026-12-13: Spotify's sign-in ran out (signed in again 12-20)
@@ -32,7 +32,7 @@
 
 ## 2026-11-06: Gabby watches it; the 39-day red run was four mistitled essays
 - **Health today (Gabby, read 11-06):** every show's episodes are current (AI Daily 11-05, Hard Fork and PCHH 11-06, SOP 11-03, TAL 11-02); the music run (`pipeline.yml`) and the Monday intake pass; songs are still arriving. The daily entities run has been red since 09-29 on one check only: `duplicate_episodes_by_show_title_date` (issue #68). Warnings only elsewhere: SOP's latest transcript lags 91 days.
-- **Cause:** not duplicates. darioamodei.com titles pages "Dario Amodei — <essay>", the importer kept the first half, and three essays saved 09-28 (plus one on 09-21) were stored as "Dario Amodei". Fixed in `import_blog.pick_title`; the four Notion Blog Posts pages were renamed the same day. **Still waiting:** `sql/013`, which retitles the four stored rows (Kevin's paste, or Gabby's once Neon is her connector); the daily run stays red until it runs.
+- **Cause:** not duplicates. darioamodei.com titles pages "Dario Amodei — <essay>", the importer kept the first half, and three essays saved 09-28 (plus one on 09-21) were stored as "Dario Amodei". Fixed in `import_blog.pick_title`; the four Notion Blog Posts pages were renamed the same day. `sql/013` retitled the four stored rows, and the check recovered on 2026-11-13.
 - **Watching:** Gabby's morning check on the Air reads the open `pipeline-failure` issues and each dispatched run (AGENTS.md, "Gabby owns this"). Since 2026-11-24 she owns list-maker day to day.
 
 ## Right now (as of 2026-09-10)
