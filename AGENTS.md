@@ -1,7 +1,7 @@
 # list-maker - Agent Instructions
 
 *Inherits from ~/DevKev/AGENTS.md*
-*Last updated: 2026-11-24*
+*Last updated: 2026-12-26*
 
 ## ⚑ Resuming (especially after a compaction)
 
@@ -120,7 +120,7 @@ Kevin, 2026-11-06, in his Slack DM with Gabby: "That list automation should live
 - **How she hears.** Her 06:30 morning check reads this repo's open `pipeline-failure` issues (one per check that keeps failing, as above), each dispatched workflow's last run against the rhythm the Worker gives it (`cloudflare-trigger/worker.js` is the one source for that), since a cron that stops firing files no issue, and a failed last run, the eval's only word there since it files no issue. A change is a quiet line in her log channel and one line on her own work list, which her morning roundup picks up; Kevin hears only what needs him. `#list-maker` keeps getting the messages in `docs/alerts.md`.
 - **Checking by hand.** `gh issue list -R khglynn/list-maker --label pipeline-failure --state open` and `gh run list -R khglynn/list-maker --limit 10`; a failed run's checks: `gh run view <id> -R khglynn/list-maker --log | grep -E '\[(FAIL|WARN)\]' -A3`, or read the "Data health check" step.
 - **Running one.** On his ask, or to check her own fix: `gh workflow run entities.yml -R khglynn/list-maker` (or `pipeline.yml` with `-f show_id=...`, `blogs.yml`). A real run can spend a little OpenAI, OpenRouter and Firecrawl credit as well as Actions minutes. `pipeline.yml` and `blogs.yml` take `-f dry_run=true`, a preview that writes nothing; `entities.yml`'s `dry_run` previews extraction, but its Notion transcript sync step still runs for real.
-- **Fixing.** A worktree and a PR, as any change here; a data fix is a numbered file in `pipeline/scrapers/ai_daily/sql/` that Kevin pastes (or she runs, once Neon is one of her connectors and he says so).
+- **Fixing.** A worktree and a PR, as any change here; a data fix is a numbered file in `pipeline/scrapers/ai_daily/sql/` that Kevin pastes, into Neon's SQL editor or through `pipeline/apply_sql.py` on a computer with the keys (her Neon connector only reads).
 - **His lists.** The Notion side (Pod Lists: Blog Posts, Transcripts, the Tech DB, Blog Intake) through her Notion connector; edits there are hers to make on his ask. The Spotify playlists through his `spotify-bulk-actions-mcp`, once it is one of the Air's connectors.
 
 ## AI Daily Pipeline
