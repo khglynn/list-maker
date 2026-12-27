@@ -12,8 +12,8 @@
 -- rows aren't what this file expects (a re-run included) or if the two texts share under 80% of their
 -- words, the importer's own measure of one post (SAME_TEXT_OVERLAP). The last line shows the result.
 -- The second copy's page in the Notion Blog Posts list, Item ID 15398, stays behind for Notion's trash.
--- Undo: Neon's point-in-time restore. Kevin's paste (he said yes on 2026-12-26); Gabby's Neon
--- connector only reads.
+-- Undo: Neon's point-in-time restore. Kevin's paste: Gabby's Neon connector
+-- only reads. His yes, tapped on his Gabby site by 2026-12-26: "Yes, remove the extra copy".
 DO $$
 DECLARE
   keep CONSTANT int := 12155;
@@ -65,6 +65,8 @@ BEGIN
   DELETE FROM episode_transcripts WHERE episode_id = extra;
   DELETE FROM episodes WHERE id = extra;
   UPDATE episodes SET url = live_url WHERE id = keep;
+
+  RAISE NOTICE 'merged % into %', extra, keep;  -- what apply_sql.py prints; it doesn't show the SELECT
 END $$;
 
 SELECT CASE COUNT(*) WHEN 1 THEN 'Done: one copy left' ELSE COUNT(*) || ' copies' END AS result, MIN(e.url) AS address
