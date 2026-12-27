@@ -250,7 +250,7 @@ Go to **Actions** → **Pipeline - Update Playlists** → **Run workflow** → p
 | `SPOTIFY_CACHE_JSON` | .spotify_cache/.cache contents | Refresh token |
 | `NEON_DATABASE_URL` | list-maker/.env.local | Database |
 | `FIRECRAWL_API_KEY` | list-maker/.env.local | Optional page reader: first for blog posts, fallback for TAL/SOP/Anthropic (`web_page.py`) |
-| `SLACK_WEBHOOK_URL` | Slack app setup (optional) | Notifications |
+| `SLACK_WEBHOOK_URL` | Slack app setup (optional) | Messages in Slack; without it Slack is off on purpose (`docs/alerts.md`) |
 
 ### Signing in to Spotify again (every 6 months)
 

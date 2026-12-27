@@ -60,4 +60,5 @@ Needs `OPENROUTER_API_KEY`. Missing texts are refilled by reading each post (Fir
 ## CI
 
 `.github/workflows/eval.yml` → job `intake-eval`, weekly with the extraction eval (the Worker
-dispatches both). A floor breach fails the job and posts to Slack.
+dispatches both). A floor breach fails the job, and posts to Slack while Slack has
+an address (`docs/alerts.md`).
