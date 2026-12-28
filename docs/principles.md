@@ -18,7 +18,7 @@
 - Name the three planes separately: control (what fires work — here, the Cloudflare Worker cron), runtime (where it runs — GitHub Actions), data (where state lives — Neon). Mixing them up is why automations break silently.
 - GitHub Actions `schedule:` is a trigger, not a workflow engine: no smart retries, no event waits, and on public repos it silently disables after 60 idle days. Never the durable substrate for work that matters.
 - A script that runs is not an operation. An operation has visible failure states, can distinguish "nothing to do" from "didn't check," and leaves evidence (run ID, status, one place to inspect).
-- Five contracts every automation needs: secrets (managed store, not scattered .env), idempotency (safe re-runs — this repo's `delete_existing_run` + `notion_page_id` gates), retries (bounded, with backoff), dead-letter (failed work lands somewhere inspectable, e.g. the failure-issue + Slack alerts), observability (logged runs with IDs).
+- Five contracts every automation needs: secrets (managed store, not scattered .env), idempotency (safe re-runs — this repo's `delete_existing_run` + `notion_page_id` gates), retries (bounded, with backoff), dead-letter (failed work lands somewhere inspectable, e.g. the failure issues), observability (logged runs with IDs).
 - Pin model versions in code — an unpinned extraction call silently changes behavior when the provider swaps the model underneath (this is why `gpt-4.1-mini` is pinned and the eval harness gates changes).
 - Cap agent loops; context quality degrades well before window limits. Prefer short runs + durable state over long threads.
 

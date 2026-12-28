@@ -59,7 +59,7 @@ one is a real decision — note why in the commit.
 # Test a candidate model (the actual point — before/after a swap):
 ./pipeline/venv/bin/python evals/extraction/run_eval.py --model gpt-5-mini --json after.json
 
-# CI gate: exit non-zero + Slack on a floor breach:
+# CI gate: exit non-zero on a floor breach:
 ./pipeline/venv/bin/python evals/extraction/run_eval.py --ci
 ```
 
@@ -116,4 +116,5 @@ model meaningfully below them is a real regression.
 ## CI
 
 `.github/workflows/eval.yml` runs `run_eval.py --ci` weekly against the frozen set and on
-manual dispatch. A floor breach fails the job and posts to Slack.
+manual dispatch. A floor breach fails the job, and posts to Slack while
+Slack has an address (`docs/alerts.md`).

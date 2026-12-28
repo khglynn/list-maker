@@ -8,18 +8,18 @@
 --   * mentions of an entity both copies mention are dropped from the second copy, the rest move over;
 --   * the second copy's extraction runs have expected_mentions lowered to match (or go, when empty);
 --   * the intake log's row points at the kept episode, which takes the live address.
--- One statement, so all of it happens or none. It stops before changing anything if the rows aren't what
--- this file expects, a re-run included. The second copy's page in the Notion Blog Posts list stays
--- behind for Notion's trash. Its id is printed as a NOTICE, which some clients hide, so read it first:
---   SELECT notion_transcript_page_id FROM episode_transcripts WHERE episode_id = 15398;
--- Undo: Neon's point-in-time restore.
--- Kevin's paste (DELETE), or Gabby's through the Neon connector on his yes.
+-- The merge is one statement, so all of it happens or none. It stops before changing anything if the
+-- rows aren't what this file expects (a re-run included) or if the two texts share under 80% of their
+-- words, the importer's own measure of one post (SAME_TEXT_OVERLAP). The last line shows the result.
+-- The second copy's page in the Notion Blog Posts list, Item ID 15398, stays behind for Notion's trash.
+-- Undo: Neon's point-in-time restore. Kevin's paste: Gabby's Neon connector
+-- only reads. His yes, tapped on his Gabby site by 2026-12-26: "Yes, remove the extra copy".
 DO $$
 DECLARE
   keep CONSTANT int := 12155;
   extra CONSTANT int := 15398;
   live_url text;
-  notion_page text;
+  overlap numeric;
   lost record;
 BEGIN
   IF (SELECT COUNT(*) FROM episodes e JOIN shows s ON s.id = e.show_id
@@ -28,7 +28,15 @@ BEGIN
     RAISE EXCEPTION 'episodes % and % are not the expected pair; already merged?', keep, extra;
   END IF;
   SELECT url INTO live_url FROM episodes WHERE id = extra;
-  SELECT notion_transcript_page_id INTO notion_page FROM episode_transcripts WHERE episode_id = extra;
+
+  SELECT COUNT(*) FILTER (WHERE in_keep AND in_extra)::numeric / NULLIF(COUNT(*), 0) INTO overlap
+    FROM (SELECT word, BOOL_OR(t.episode_id = keep) AS in_keep, BOOL_OR(t.episode_id = extra) AS in_extra
+          FROM episode_transcripts t, REGEXP_SPLIT_TO_TABLE(LOWER(t.transcript_text), '\W+') AS word
+          WHERE t.episode_id IN (keep, extra) AND word <> ''
+          GROUP BY word) words;
+  IF overlap IS NULL OR overlap < 0.8 THEN
+    RAISE EXCEPTION 'the two texts share only % of their words, so nothing changed', ROUND(COALESCE(overlap, 0), 2);
+  END IF;
 
   UPDATE ai_entities SET updated_at = NOW()
     WHERE id IN (SELECT entity_id FROM ai_mentions WHERE episode_id = extra);
@@ -58,5 +66,9 @@ BEGIN
   DELETE FROM episodes WHERE id = extra;
   UPDATE episodes SET url = live_url WHERE id = keep;
 
-  RAISE NOTICE 'merged % into %; Notion page to trash: %', extra, keep, COALESCE(notion_page, 'none');
+  RAISE NOTICE 'merged % into %', extra, keep;  -- what apply_sql.py prints; it doesn't show the SELECT
 END $$;
+
+SELECT CASE COUNT(*) WHEN 1 THEN 'Done: one copy left' ELSE COUNT(*) || ' copies' END AS result, MIN(e.url) AS address
+  FROM episodes e JOIN shows s ON s.id = e.show_id
+  WHERE s.slug = 'anthropic-blog' AND LOWER(BTRIM(e.title)) = 'redesigning source control at anthropic';

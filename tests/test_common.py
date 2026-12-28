@@ -37,8 +37,22 @@ def test_get_logger_falls_back_on_bogus_level(monkeypatch) -> None:
     assert get_logger(name).level == logging.INFO
 
 
-def test_post_slack_noop_without_webhook(monkeypatch) -> None:
+def test_with_no_address_slack_is_off_and_nothing_is_owed(monkeypatch) -> None:
+    """2026-12-26: Kevin retired the channel. False would fail the pulse and the intake for a
+    post nobody wants; a set address that doesn't answer still says False (below)."""
     monkeypatch.delenv("SLACK_WEBHOOK_URL", raising=False)
+    assert post_slack("hello") is True
+
+
+def test_a_set_address_that_refuses_is_a_post_that_did_not_go(monkeypatch) -> None:
+    import requests
+
+    monkeypatch.setenv("SLACK_WEBHOOK_URL", "https://hooks.slack.test/x")
+
+    def refused(url, json=None, timeout=None):
+        raise requests.ConnectionError("no")
+
+    monkeypatch.setattr(requests, "post", refused)
     assert post_slack("hello") is False
 
 

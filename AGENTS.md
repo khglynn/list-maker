@@ -1,7 +1,7 @@
 # list-maker - Agent Instructions
 
 *Inherits from ~/DevKev/AGENTS.md*
-*Last updated: 2026-11-24*
+*Last updated: 2026-12-26*
 
 ## ⚑ Resuming (especially after a compaction)
 
@@ -62,9 +62,9 @@ list-maker/
 │   ├── run_pipeline.py      # Orchestrator: scrape → match → sync (SOP/TAL → Spotify)
 │   ├── db_preflight.py      # First step of every workflow: fail in ~1 min if Neon is unreachable
 │   ├── data_health.py       # Health checks (staleness, integrity, feed second-source); --strict in CI
-│   ├── announce.py          # Last step of entities/pipeline/blogs: the one Slack voice + self-closing issues (§ Alerts)
+│   ├── announce.py          # Last step of entities/pipeline/blogs: the one voice: self-closing issues, + Slack when it's on (§ Alerts)
 │   ├── alert_guides.py      # The plain words for every alert: what failed, usual cause, what to check first
-│   ├── pulse_report.py      # Biweekly Slack digest (runs after the import on the 1st/15th)
+│   ├── pulse_report.py      # Biweekly digest (runs after the import on the 1st/15th)
 │   ├── feed_check.py        # The independent second source: what each show's real feed says is latest
 │   ├── sync_notion.py / sync_transcripts_notion.py / sync_playlist.py / spotify_match.py
 │   ├── run_intake.py         # Weekly curated intake: discover → pre-check → judge → ingest saves → Notion log
@@ -97,7 +97,7 @@ The pipeline runs automatically. The **durable trigger** is the Cloudflare Worke
 
 **Manual trigger:** Actions tab → the workflow → Run workflow (or the Worker's `/?token=…` endpoint).
 
-**Secrets:** `SPOTIFY_CLIENT_ID/SECRET/REDIRECT_URI/CACHE_JSON`, `NEON_DATABASE_URL`, `FIRECRAWL_API_KEY`, `SLACK_WEBHOOK_URL`, `OPENROUTER_API_KEY` (the two intake judge models, and entity extraction in any step whose env carries it: `extract_entities.resolve_route` prefers it), `OPENAI_API_KEY` (the fallback extraction route and Whisper; OpenAI closed that account 2026-11-14, so a step with only this key fails extraction), `NOTION_TOKEN`, `TADDY_USER_ID/API_KEY`. `claude.yml` has its own (`ANTHROPIC_API_KEY`, `HELPER_REPO_PAT`). Cloudflare Worker secret: `GH_PAT` (+ optional `SLACK_WEBHOOK_URL`, `TRIGGER_TOKEN`).
+**Secrets:** `SPOTIFY_CLIENT_ID/SECRET/REDIRECT_URI/CACHE_JSON`, `NEON_DATABASE_URL`, `FIRECRAWL_API_KEY`, `SLACK_WEBHOOK_URL` (optional: "Alerts", below), `OPENROUTER_API_KEY` (the two intake judge models, and entity extraction in any step whose env carries it: `extract_entities.resolve_route` prefers it), `OPENAI_API_KEY` (the fallback extraction route and Whisper; OpenAI closed that account 2026-11-14, so a step with only this key fails extraction), `NOTION_TOKEN`, `TADDY_USER_ID/API_KEY`. `claude.yml` has its own (`ANTHROPIC_API_KEY`, `HELPER_REPO_PAT`). Cloudflare Worker secret: `GH_PAT` (+ optional `SLACK_WEBHOOK_URL`, `TRIGGER_TOKEN`).
 
 **Spotify sign-in (every 6 months):** Spotify ends a sign-in 180 days after it is made (since 2026-07-20; refreshing doesn't extend it). On a computer with the Spotify keys (`~/DevKev/personal/spotify-bulk-actions-mcp/.env`) and `gh` signed in, `cd pipeline && ./venv/bin/python spotify_reauth.py` signs in, updates the `SPOTIFY_CACHE_JSON` secret and starts both music runs. Three weeks before the next end, each music run's feed check fails `spotify_signin_countdown` (`data_health.check_spotify_signin`), which opens its own issue while the playlists still work.
 
@@ -105,11 +105,11 @@ The pipeline runs automatically. The **durable trigger** is the Cloudflare Worke
 
 See `pipeline/README.md` for orchestrator docs, `evals/README.md` for the eval harness, `cloudflare-trigger/README.md` for the trigger.
 
-## Alerts in #list-maker
+## Alerts
 
 **The rule for failures:** say it when a check starts failing (or the set of failing checks changes), again **every 7 days** while it is still unfixed, and **once on recovery**. Never daily. Kevin's standard: a check that talks every day trains its reader to ignore it; one that talks only once can't tell him a problem was never fixed. `pipeline/announce.py` carries it, and each failing check keeps one GitHub issue (label `pipeline-failure`) that closes itself on recovery.
 
-What each Slack message means, the first move for each, the known trade-offs and where to change a threshold or its words: `docs/alerts.md`. Read it before touching `announce.py`, `data_health.py` or `alert_guides.py`, or when a message needs explaining.
+Slack is optional since 2026-12-26, when Kevin retired #gaberts, the channel these go to ("Retire it"): with no `SLACK_WEBHOOK_URL` it is off on purpose, the issues keep every word above, and nothing fails for want of a post. What each message means, the first move for each, the known trade-offs and where to change a threshold or its words: `docs/alerts.md`. Read it before touching `announce.py`, `data_health.py` or `alert_guides.py`, or when a message needs explaining.
 
 ## Gabby owns this (watching since 2026-11-06, owning since 2026-11-24)
 
@@ -117,10 +117,10 @@ What each Slack message means, the first move for each, the known trade-offs and
 
 Kevin, 2026-11-06, in his Slack DM with Gabby: "That list automation should live here too", and that the always-on Air should "keep an eye on all our automated pipes". The jobs stay where they are (the Cloudflare cron, GitHub Actions, Neon, Notion); Gabby on the Air is the one who knows whether they ran, runs them and fixes them. Why: from 2026-09-29 the daily entities run was red on one check (issue #68) and its only word went to `#list-maker`, which nobody read.
 
-- **How she hears.** Her 06:30 morning check reads this repo's open `pipeline-failure` issues (one per check that keeps failing, as above), each dispatched workflow's last run against the rhythm the Worker gives it (`cloudflare-trigger/worker.js` is the one source for that), since a cron that stops firing files no issue, and a failed last run, the eval's only word there since it files no issue. A change is a quiet line in her log channel and one line on her own work list, which her morning roundup picks up; Kevin hears only what needs him. `#list-maker` keeps getting the messages in `docs/alerts.md`.
+- **How she hears.** Her 06:30 morning check reads this repo's open `pipeline-failure` issues (one per check that keeps failing, as above), each dispatched workflow's newest run against the rhythm the Worker gives it (`cloudflare-trigger/worker.js` is the one source for that), since a cron that stops firing files no issue, and whether that run failed, the only word of one that files no issue (the evals, the pulse). What's broken is one quiet line from her the morning it changes, one line on her own work list, which her morning roundup picks up, and a fixer: a worker the check starts by itself from that line, a few a night, longest broken first (`audit/fixers.py` in khglynn/gabby). When two fixers haven't mended it, it becomes a step on Kevin's list; he hears only what needs him. Once khglynn/gabby#1235 is live, her site also shows a job that stopped, and one that works again, with this project.
 - **Checking by hand.** `gh issue list -R khglynn/list-maker --label pipeline-failure --state open` and `gh run list -R khglynn/list-maker --limit 10`; a failed run's checks: `gh run view <id> -R khglynn/list-maker --log | grep -E '\[(FAIL|WARN)\]' -A3`, or read the "Data health check" step.
 - **Running one.** On his ask, or to check her own fix: `gh workflow run entities.yml -R khglynn/list-maker` (or `pipeline.yml` with `-f show_id=...`, `blogs.yml`). A real run can spend a little OpenAI, OpenRouter and Firecrawl credit as well as Actions minutes. `pipeline.yml` and `blogs.yml` take `-f dry_run=true`, a preview that writes nothing; `entities.yml`'s `dry_run` previews extraction, but its Notion transcript sync step still runs for real.
-- **Fixing.** A worktree and a PR, as any change here; a data fix is a numbered file in `pipeline/scrapers/ai_daily/sql/` that Kevin pastes (or she runs, once Neon is one of her connectors and he says so).
+- **Fixing.** A worktree and a PR, as any change here; a data fix is a numbered file in `pipeline/scrapers/ai_daily/sql/` that Kevin pastes, into Neon's SQL editor or through `pipeline/apply_sql.py` on a computer with the keys (her Neon connector only reads).
 - **His lists.** The Notion side (Pod Lists: Blog Posts, Transcripts, the Tech DB, Blog Intake) through her Notion connector; edits there are hers to make on his ask. The Spotify playlists through his `spotify-bulk-actions-mcp`, once it is one of the Air's connectors.
 
 ## AI Daily Pipeline
